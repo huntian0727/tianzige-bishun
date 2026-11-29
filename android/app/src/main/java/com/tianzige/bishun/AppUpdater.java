@@ -208,7 +208,7 @@ public class AppUpdater {
                     throw new IOException("下载失败（HTTP " + code + "）");
                 }
 
-                long totalBytes = conn.getContentLengthLong();
+                long totalBytes = parseContentLength(conn);
                 long downloaded = 0;
                 long lastEmitTime = 0;
 
@@ -346,6 +346,17 @@ public class AppUpdater {
         throw new IOException("下载重定向次数过多");
     }
 
+    private static long parseContentLength(HttpURLConnection conn) {
+        String header = conn.getHeaderField("Content-Length");
+        if (header != null) {
+            try {
+                return Long.parseLong(header.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return conn.getContentLength();
+    }
+
     private static String readStreamToString(InputStream stream) throws IOException {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
@@ -354,7 +365,11 @@ public class AppUpdater {
                 sb.append(line).append('\n');
             }
         }
-        return sb.toString();
+        String result = sb.toString();
+        if (result.startsWith("\uFEFF")) {
+            result = result.substring(1);
+        }
+        return result;
     }
 
     private static String normalizeVersion(String tag) {

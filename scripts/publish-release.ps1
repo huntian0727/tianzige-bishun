@@ -18,7 +18,8 @@ if ($content -match 'versionCode\s+(\d+)') {
     $content = $content -replace 'versionCode\s+\d+', "versionCode $nextCode"
 }
 $content = $content -replace 'versionName\s+"[^"]+"', "versionName `"$cleanVer`""
-Set-Content -Path $gradleFile -Value $content -Encoding UTF8 -NoNewline
+$content = $content.TrimStart([char]0xFEFF)
+[System.IO.File]::WriteAllText($gradleFile, $content, [System.Text.UTF8Encoding]::new($false))
 
 Write-Output "Updated build.gradle -> versionName=$cleanVer, versionCode=$nextCode"
 

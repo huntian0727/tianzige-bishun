@@ -5,20 +5,28 @@ import android.app.Activity;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsetsController;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,89 +43,114 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        configureStatusBar();
+        try {
+            FrameLayout root = new FrameLayout(this);
+            root.setBackgroundColor(Color.parseColor("#FBF8F1"));
+            root.setFitsSystemWindows(true);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#FBF8F1"));
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView = new WebView(this);
+            webView.setBackgroundColor(Color.parseColor("#FBF8F1"));
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            WebSettings settings = webView.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
+            settings.setBuiltInZoomControls(false);
+            settings.setDisplayZoomControls(false);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
-        appUpdater = new AppUpdater(this, webView);
-        webView.addJavascriptInterface(appUpdater, "AndroidUpdater");
+            appUpdater = new AppUpdater(this, webView);
+            webView.addJavascriptInterface(appUpdater, "AndroidUpdater");
 
-        final AssetManager assets = getAssets();
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                if (uri != null && VIRTUAL_HOST.equals(uri.getHost())) {
-                    String path = uri.getPath();
-                    if (path == null || path.isEmpty() || "/".equals(path)) {
-                        path = "/index.html";
+            final AssetManager assets = getAssets();
+            webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    Uri uri = request.getUrl();
+                    if (uri != null && VIRTUAL_HOST.equals(uri.getHost())) {
+                        String path = uri.getPath();
+                        if (path == null || path.isEmpty() || "/".equals(path)) {
+                            path = "/index.html";
+                        }
+                        if (path.contains("..")) {
+                            return notFoundResponse();
+                        }
+                        String assetPath = "www" + path;
+                        try {
+                            InputStream stream = assets.open(assetPath);
+                            String mime = guessMimeType(assetPath);
+                            Map<String, String> headers = new HashMap<>();
+                            headers.put("Cache-Control", "no-store");
+                            return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream);
+                        } catch (IOException e) {
+                            return notFoundResponse();
+                        }
                     }
-                    if (path.contains("..")) {
-                        return notFoundResponse();
-                    }
-                    String assetPath = "www" + path;
-                    try {
-                        InputStream stream = assets.open(assetPath);
-                        String mime = guessMimeType(assetPath);
-                        Map<String, String> headers = new HashMap<>();
-                        headers.put("Cache-Control", "no-store");
-                        return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream);
-                    } catch (IOException e) {
-                        return notFoundResponse();
-                    }
+                    // WebView 自身始终纯离线：仅在用户主动点击检查更新时由原生 AppUpdater 发起请求
+                    return notFoundResponse();
                 }
-                // WebView 自身始终纯离线：仅在用户主动点击检查更新时由原生 AppUpdater 发起请求
-                return notFoundResponse();
-            }
 
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return uri == null || !VIRTUAL_HOST.equals(uri.getHost());
-            }
-        });
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    Uri uri = request.getUrl();
+                    return uri == null || !VIRTUAL_HOST.equals(uri.getHost());
+                }
+            });
 
-        setContentView(webView);
-        webView.loadUrl(START_URL);
+            root.addView(webView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+
+            // 必须先 setContentView 初始化窗口层级，再配置状态栏外观
+            setContentView(root);
+            configureStatusBarSafe();
+
+            webView.loadUrl(START_URL);
+        } catch (Throwable t) {
+            showFallbackErrorScreen(t);
+        }
     }
 
-    private void configureStatusBar() {
-        Window window = getWindow();
-        int paperColor = Color.parseColor("#FBF8F1");
-        window.setStatusBarColor(paperColor);
-        window.setNavigationBarColor(paperColor);
+    private void configureStatusBarSafe() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            int paperColor = Color.parseColor("#FBF8F1");
+            window.setStatusBarColor(paperColor);
+            window.setNavigationBarColor(paperColor);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) {
-                controller.setSystemBarsAppearance(
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             View decor = window.getDecorView();
-            int flags = decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (decor != null) {
+                WindowInsetsControllerCompat controller =
+                        WindowCompat.getInsetsController(window, decor);
+                if (controller != null) {
+                    controller.setAppearanceLightStatusBars(true);
+                    controller.setAppearanceLightNavigationBars(true);
+                }
             }
-            decor.setSystemUiVisibility(flags);
+        } catch (Throwable ignored) {
+            // 状态栏配色失败不影响主功能运行
         }
+    }
+
+    private void showFallbackErrorScreen(Throwable t) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.parseColor("#FBF8F1"));
+        TextView tv = new TextView(this);
+        tv.setPadding(48, 96, 48, 48);
+        tv.setTextColor(Color.parseColor("#232220"));
+        tv.setTextSize(14f);
+        tv.setGravity(Gravity.START);
+        StringWriter sw = new StringWriter();
+        t.printStackTrace(new PrintWriter(sw));
+        tv.setText("启动初始化失败，请截图反馈以下信息：\n\n" + sw);
+        scroll.addView(tv);
+        setContentView(scroll);
     }
 
     private static WebResourceResponse notFoundResponse() {
@@ -148,8 +181,12 @@ public class MainActivity extends Activity {
             webView.evaluateJavascript(
                 "window.__handleBackPress ? window.__handleBackPress() : false",
                 value -> {
-                    if (!"true".equals(value)) {
-                        runOnUiThread(MainActivity.super::onBackPressed);
+                    if (!"true".equals(value) && !isFinishing() && !isDestroyed()) {
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                MainActivity.super.onBackPressed();
+                            }
+                        });
                     }
                 }
             );
