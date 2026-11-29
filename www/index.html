@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#FBF8F1" />
+  <title>田字格查字 · 笔顺助手</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部搜索区 -->
+    <header class="search-header">
+      <div class="brand-row">
+        <div class="brand-title">
+          <span class="brand-seal">田</span>
+          <h1>田字格笔顺</h1>
+        </div>
+        <button type="button" id="checkUpdateBtn" class="update-pill-btn" title="手动检查 GitHub 新版本">
+          <span id="versionLabel">v1.0.0</span>
+          <span class="pill-sep">·</span>
+          <span>检查更新</span>
+        </button>
+      </div>
+
+      <form id="searchForm" class="search-bar" autocomplete="off">
+        <div class="search-input-wrap">
+          <input
+            id="charInput"
+            type="text"
+            inputmode="text"
+            placeholder="输入不会写的字或词语，如：春天"
+            aria-label="输入汉字或词语"
+          />
+          <button type="button" id="clearBtn" class="icon-clear-btn hidden" aria-label="清空输入">✕</button>
+        </div>
+        <button type="submit" id="searchBtn" class="search-submit-btn">查字</button>
+      </form>
+
+      <!-- 多字切换条（输入词语或句子时自动出现） -->
+      <div id="multiCharStrip" class="char-strip hidden" aria-label="选择要查看的汉字"></div>
+
+      <!-- 最近查过 / 常用示例 -->
+      <div class="quick-bar">
+        <span id="quickLabel" class="quick-label">常用示例</span>
+        <div id="quickChips" class="quick-chips"></div>
+      </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="main-content">
+      <!-- 主卡片：超大田字格 + 笔顺动画 -->
+      <section class="card hero-card">
+        <div class="char-meta-bar">
+          <div class="char-info">
+            <span id="pinyinText" class="pinyin-text">chūn</span>
+            <span id="strokeCountBadge" class="meta-pill">共 9 画</span>
+          </div>
+          <div class="view-actions">
+            <button type="button" id="gridModeBtn" class="ghost-btn" title="切换田字格或米字格">田字格</button>
+            <button type="button" id="zoomBtn" class="ghost-btn" title="全屏放大查看">放大</button>
+          </div>
+        </div>
+
+        <!-- 超大田字格舞台 -->
+        <div class="stage-wrap">
+          <div id="mainGridBox" class="tianzige-stage mode-tian">
+            <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <rect x="1" y="1" width="98" height="98" fill="none" stroke="#DF6B5E" stroke-width="1.6" />
+              <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+              <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+              <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
+              <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
+            </svg>
+            <div id="hanziTarget" class="hanzi-target"></div>
+            <div id="fallbackChar" class="fallback-char hidden"></div>
+            <div id="stepIndicator" class="step-indicator hidden"></div>
+          </div>
+        </div>
+
+        <p id="fallbackNotice" class="fallback-notice hidden">
+          暂未收录该生僻字的笔顺数据，已为您放大田字格展示标准字形。
+        </p>
+
+        <!-- 笔顺动画控制区 -->
+        <div id="controlsPanel" class="controls-panel">
+          <div class="primary-controls">
+            <button type="button" id="prevStepBtn" class="ctrl-btn" title="上一笔">
+              <span class="ctrl-icon">⏮</span>
+              <span>上一笔</span>
+            </button>
+            <button type="button" id="playPauseBtn" class="ctrl-btn primary" title="播放或暂停笔顺动画">
+              <span id="playPauseIcon" class="ctrl-icon">▶</span>
+              <span id="playPauseLabel">播放笔顺</span>
+            </button>
+            <button type="button" id="nextStepBtn" class="ctrl-btn" title="下一笔">
+              <span class="ctrl-icon">⏭</span>
+              <span>下一笔</span>
+            </button>
+          </div>
+
+          <div class="secondary-controls">
+            <div class="speed-group" role="group" aria-label="播放速度">
+              <span class="ctrl-label">速度</span>
+              <button type="button" class="seg-btn" data-speed="0.55">慢</button>
+              <button type="button" class="seg-btn active" data-speed="1">中</button>
+              <button type="button" class="seg-btn" data-speed="1.7">快</button>
+            </div>
+
+            <div class="toggle-group">
+              <button type="button" id="loopBtn" class="seg-btn" aria-pressed="false">循环</button>
+              <button type="button" id="replayBtn" class="seg-btn">重播</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 次卡片：逐笔拆解图 -->
+      <section id="breakdownCard" class="card breakdown-card">
+        <div class="section-header">
+          <h2 id="breakdownTitle">逐笔拆解</h2>
+          <span class="section-tip">
+            <span class="legend-dot"></span>红色为当前一笔 · 绿点为起笔处
+          </span>
+        </div>
+        <div id="breakdownGrid" class="breakdown-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 全屏放大浮层 -->
+  <div id="zoomModal" class="zoom-modal hidden" role="dialog" aria-modal="true" aria-label="全屏田字格放大视图">
+    <div class="zoom-toolbar">
+      <div class="zoom-char-meta">
+        <span id="zoomPinyin" class="zoom-pinyin"></span>
+        <span id="zoomStrokeInfo" class="zoom-stroke-info"></span>
+      </div>
+      <div class="zoom-actions">
+        <button type="button" id="zoomReplayBtn" class="zoom-btn primary">重播笔顺</button>
+        <button type="button" id="closeZoomBtn" class="zoom-btn">退出放大</button>
+      </div>
+    </div>
+    <div class="zoom-stage-area">
+      <div id="zoomGridBox" class="tianzige-stage zoom-stage mode-tian">
+        <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <rect x="1" y="1" width="98" height="98" fill="none" stroke="#DF6B5E" stroke-width="1.6" />
+          <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+          <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+          <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
+          <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
+        </svg>
+        <div id="zoomHanziTarget" class="hanzi-target"></div>
+        <div id="zoomFallbackChar" class="fallback-char hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 版本更新弹窗 -->
+  <div id="updateModal" class="update-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+    <div class="update-dialog">
+      <div class="update-dialog-header">
+        <h3 id="updateModalTitle">应用更新</h3>
+        <button type="button" id="closeUpdateBtn" class="dialog-close-btn" aria-label="关闭">✕</button>
+      </div>
+      <div class="update-dialog-body">
+        <p id="updateStatusText" class="update-status-text">正在连接 GitHub 检查最新版本...</p>
+        <div id="updateNotesBox" class="update-notes-box hidden"></div>
+        <div id="updateProgressWrap" class="update-progress-wrap hidden">
+          <div class="progress-track">
+            <div id="updateProgressFill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="updateProgressText" class="progress-text">0%</div>
+        </div>
+      </div>
+      <div id="updateDialogActions" class="update-dialog-actions"></div>
+    </div>
+  </div>
+
+  <script src="./vendor/hanzi-writer.min.js"></script>
+  <script src="./vendor/pinyin-pro.min.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

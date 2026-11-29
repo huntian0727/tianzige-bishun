@@ -1,0 +1,21 @@
+# Dependencies & generated offline data (rebuilt via npm run pack)
+node_modules/
+www/data/
+www/vendor/
+android/app/src/main/assets/
+
+# Signing secrets & local machine SDK config (NEVER commit!)
+android/keystore/
+android/keystore.properties
+android/local.properties
+
+# Gradle & build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+.DS_Store
+Thumbs.db

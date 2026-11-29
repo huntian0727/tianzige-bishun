@@ -1,0 +1,46 @@
+﻿param(
+    [Parameter(Mandatory=$true)]
+    [string]$Version,
+    [string]$Notes = "常规优化与体验改进"
+)
+
+$ErrorActionPreference = 'Stop'
+$projRoot = Split-Path -Parent $PSScriptRoot
+$gradleFile = Join-Path $projRoot "android\app\build.gradle"
+
+$cleanVer = $Version.TrimStart('v', 'V')
+$tag = "v$cleanVer"
+
+# 1. 自动递增 versionCode 并更新 versionName
+$content = Get-Content $gradleFile -Raw
+if ($content -match 'versionCode\s+(\d+)') {
+    $nextCode = ([int]$Matches[1]) + 1
+    $content = $content -replace 'versionCode\s+\d+', "versionCode $nextCode"
+}
+$content = $content -replace 'versionName\s+"[^"]+"', "versionName `"$cleanVer`""
+Set-Content -Path $gradleFile -Value $content -Encoding UTF8 -NoNewline
+
+Write-Output "Updated build.gradle -> versionName=$cleanVer, versionCode=$nextCode"
+
+# 2. 重新编译正式签名 APK
+& powershell -ExecutionPolicy Bypass -File (Join-Path $projRoot "scripts\build-apk.ps1")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$apkFile = Join-Path $projRoot "tianzige-bishun-v$cleanVer.apk"
+if (-not (Test-Path $apkFile)) {
+    throw "Expected APK not found: $apkFile"
+}
+
+# 3. 提交代码、打 Tag、推送并创建 GitHub Release
+Push-Location $projRoot
+try {
+    git add .
+    git commit -m "release: $tag"
+    git tag -a $tag -m "Release $tag"
+    git push origin main --follow-tags
+    gh release create $tag $apkFile --title "田字格笔顺 $tag" --notes $Notes
+} finally {
+    Pop-Location
+}
+
+Write-Output "=== PUBLISHED $tag TO GITHUB RELEASES ==="
