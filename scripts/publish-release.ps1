@@ -43,7 +43,8 @@ $manifestObj = [ordered]@{
     apkUrl       = "https://github.com/huntian0727/tianzige-bishun/releases/download/$tag/tianzige-bishun-v$cleanVer.apk"
     apkSize      = $apkSize
 }
-$manifestObj | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+$manifestJson = $manifestObj | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 
 # 3. 提交代码、打 Tag、推送并创建 GitHub Release
 Push-Location $projRoot
