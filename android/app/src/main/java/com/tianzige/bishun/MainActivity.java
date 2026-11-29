@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://" + VIRTUAL_HOST + "/index.html";
     private WebView webView;
     private AppUpdater appUpdater;
+    private TtsBridge ttsBridge;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -65,6 +66,9 @@ public class MainActivity extends Activity {
 
             appUpdater = new AppUpdater(this, webView);
             webView.addJavascriptInterface(appUpdater, "AndroidUpdater");
+
+            ttsBridge = new TtsBridge(this);
+            webView.addJavascriptInterface(ttsBridge, "AndroidTts");
 
             final AssetManager assets = getAssets();
             webView.setWebViewClient(new WebViewClient() {
@@ -197,6 +201,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (ttsBridge != null) {
+            ttsBridge.destroy();
+            ttsBridge = null;
+        }
         if (appUpdater != null) {
             appUpdater.destroy();
             appUpdater = null;
