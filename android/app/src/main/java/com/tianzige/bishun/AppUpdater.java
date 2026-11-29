@@ -10,7 +10,6 @@ import android.webkit.WebView;
 
 import androidx.core.content.FileProvider;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -33,8 +32,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class AppUpdater {
 
-    private static final String GITHUB_API_LATEST =
-            "https://api.github.com/repos/" + BuildConfig.GITHUB_REPO + "/releases/latest";
+    private static final String LATEST_MANIFEST_URL =
+            "https://github.com/" + BuildConfig.GITHUB_REPO + "/releases/latest/download/latest.json";
+    private static final String LATEST_REDIRECT_URL =
+            "https://github.com/" + BuildConfig.GITHUB_REPO + "/releases/latest";
     private static final String GITHUB_RELEASES_PAGE =
             "https://github.com/" + BuildConfig.GITHUB_REPO + "/releases";
     private static final String USER_AGENT =
@@ -64,57 +65,22 @@ public class AppUpdater {
     @JavascriptInterface
     public void checkUpdate() {
         executor.execute(() -> {
-            HttpURLConnection conn = null;
             try {
-                URL url = new URL(GITHUB_API_LATEST);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(12000);
-                conn.setReadTimeout(12000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", USER_AGENT);
-
-                int code = conn.getResponseCode();
-                if (code == 404) {
-                    JSONObject res = new JSONObject();
-                    res.put("status", "up_to_date");
-                    res.put("currentVersion", BuildConfig.VERSION_NAME);
-                    res.put("latestVersion", BuildConfig.VERSION_NAME);
-                    res.put("htmlUrl", GITHUB_RELEASES_PAGE);
-                    dispatchJs("window.__onUpdateCheckResult", res.toString());
+                JSONObject info = fetchViaLatestManifest();
+                if (info == null) {
+                    info = fetchViaLatestRedirect();
+                }
+                if (info == null) {
+                    JSONObject upToDate = new JSONObject();
+                    upToDate.put("status", "up_to_date");
+                    upToDate.put("currentVersion", BuildConfig.VERSION_NAME);
+                    upToDate.put("latestVersion", BuildConfig.VERSION_NAME);
+                    upToDate.put("htmlUrl", GITHUB_RELEASES_PAGE);
+                    dispatchJs("window.__onUpdateCheckResult", upToDate.toString());
                     return;
                 }
-                if (code < 200 || code >= 300) {
-                    throw new IOException("GitHub 返回状态码 " + code);
-                }
 
-                String body = readStreamToString(conn.getInputStream());
-                JSONObject release = new JSONObject(body);
-
-                String tagName = release.optString("tag_name", "").trim();
-                String latestVersion = normalizeVersion(tagName);
-                String releaseNotes = release.optString("body", "").trim();
-                String htmlUrl = release.optString("html_url", GITHUB_RELEASES_PAGE);
-
-                String apkUrl = "";
-                String apkName = "tianzige-bishun.apk";
-                long apkSize = 0;
-
-                JSONArray assets = release.optJSONArray("assets");
-                if (assets != null) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject asset = assets.optJSONObject(i);
-                        if (asset == null) continue;
-                        String name = asset.optString("name", "");
-                        if (name.toLowerCase().endsWith(".apk")) {
-                            apkUrl = asset.optString("browser_download_url", "");
-                            apkName = name;
-                            apkSize = asset.optLong("size", 0);
-                            break;
-                        }
-                    }
-                }
-
+                String latestVersion = normalizeVersion(info.optString("version", info.optString("tagName", "")));
                 boolean hasUpdate = !latestVersion.isEmpty()
                         && compareVersions(latestVersion, BuildConfig.VERSION_NAME) > 0;
 
@@ -122,12 +88,12 @@ public class AppUpdater {
                 res.put("status", hasUpdate ? "available" : "up_to_date");
                 res.put("currentVersion", BuildConfig.VERSION_NAME);
                 res.put("latestVersion", latestVersion.isEmpty() ? BuildConfig.VERSION_NAME : latestVersion);
-                res.put("tagName", tagName);
-                res.put("releaseNotes", releaseNotes);
-                res.put("htmlUrl", htmlUrl);
-                res.put("apkUrl", apkUrl);
-                res.put("apkName", apkName);
-                res.put("apkSize", apkSize);
+                res.put("tagName", info.optString("tagName", "v" + latestVersion));
+                res.put("releaseNotes", info.optString("releaseNotes", ""));
+                res.put("htmlUrl", info.optString("htmlUrl", GITHUB_RELEASES_PAGE));
+                res.put("apkUrl", info.optString("apkUrl", ""));
+                res.put("apkName", info.optString("apkName", "tianzige-bishun-v" + latestVersion + ".apk"));
+                res.put("apkSize", info.optLong("apkSize", 0));
                 dispatchJs("window.__onUpdateCheckResult", res.toString());
             } catch (Exception e) {
                 try {
@@ -138,10 +104,72 @@ public class AppUpdater {
                     dispatchJs("window.__onUpdateCheckResult", err.toString());
                 } catch (Exception ignored) {
                 }
-            } finally {
-                if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    /**
+     * 主通道：拉取 Release 附件中的 latest.json（走 GitHub 静态下载链路，无 60次/小时 API 限流）
+     */
+    private JSONObject fetchViaLatestManifest() {
+        HttpURLConnection conn = null;
+        try {
+            conn = openFollowingRedirects(LATEST_MANIFEST_URL, 6);
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                String body = readStreamToString(conn.getInputStream());
+                return new JSONObject(body);
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /**
+     * 兜底通道：通过 /releases/latest 的 302 跳转地址解析最新版本号（同样无 API 限流）
+     */
+    private JSONObject fetchViaLatestRedirect() throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(LATEST_REDIRECT_URL).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            int code = conn.getResponseCode();
+            if (code == 404) return null;
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == 307
+                    || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                if (loc != null && loc.contains("/releases/tag/")) {
+                    String tag = loc.substring(loc.lastIndexOf("/releases/tag/") + "/releases/tag/".length()).trim();
+                    int qIdx = tag.indexOf('?');
+                    if (qIdx >= 0) tag = tag.substring(0, qIdx);
+                    String ver = normalizeVersion(tag);
+                    try {
+                        JSONObject obj = new JSONObject();
+                        obj.put("version", ver);
+                        obj.put("tagName", tag);
+                        obj.put("releaseNotes", "新版本已发布，可点击立即下载更新。");
+                        obj.put("htmlUrl", loc);
+                        obj.put("apkName", "tianzige-bishun-v" + ver + ".apk");
+                        obj.put("apkUrl", "https://github.com/" + BuildConfig.GITHUB_REPO
+                                + "/releases/download/" + tag + "/tianzige-bishun-v" + ver + ".apk");
+                        obj.put("apkSize", 0);
+                        return obj;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            throw new IOException("无法获取版本信息（HTTP " + code + "）");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     @JavascriptInterface
