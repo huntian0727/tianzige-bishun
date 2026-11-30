@@ -37,10 +37,51 @@ const confusableGroups = JSON.parse(
 );
 const syncGradesPath = path.join(rootDir, 'scripts', 'data', 'sync-grades.json');
 
-// Optional build-time Xinhua dictionary cache for concise modern definitions
+// Optional build-time Xinhua dictionary cache for concise modern definitions & idiom explanations
 const xinhuaCachePath = path.join(process.env.TEMP || '', 'xinhua-word.json');
+const xinhuaIdiomCachePath = path.join(process.env.TEMP || '', 'xinhua-idiom.json');
 const xinhuaDefMap = new Map();
+const idiomDetailMap = new Map();
 const INAPPROPRIATE_RE = /(嫖|妓|淫|娼|睾|交媾|性交|猥亵|秽|奸淫|自杀|殉情)/;
+
+function cleanIdiomText(text, word) {
+  if (!text || typeof text !== 'string') return '';
+  let s = text.trim();
+  if (!s || s === '无') return '';
+  s = s.replace(/～/g, word).replace(/★.*$/g, '').trim();
+  // Remove unbalanced trailing closing quote if opening quote is missing
+  if (s.endsWith('”') && !s.includes('“')) {
+    s = s.slice(0, -1).trim();
+  }
+  return s;
+}
+
+if (fs.existsSync(xinhuaIdiomCachePath)) {
+  try {
+    const idiomList = JSON.parse(fs.readFileSync(xinhuaIdiomCachePath, 'utf8'));
+    for (const item of idiomList) {
+      if (!item || !item.word || item.word.length !== 4) continue;
+      const exp = cleanIdiomText(item.explanation, item.word);
+      if (!exp || INAPPROPRIATE_RE.test(exp) || INAPPROPRIATE_RE.test(item.word)) continue;
+      const entry = {
+        p: (item.pinyin || '').trim(),
+        e: exp,
+      };
+      const ex = cleanIdiomText(item.example, item.word);
+      if (ex && !INAPPROPRIATE_RE.test(ex) && ex.length <= 120) {
+        entry.x = ex;
+      }
+      const der = cleanIdiomText(item.derivation, item.word);
+      if (der && !INAPPROPRIATE_RE.test(der) && der.length <= 120) {
+        entry.d = der;
+      }
+      idiomDetailMap.set(item.word, entry);
+    }
+    console.log(`Loaded ${idiomDetailMap.size} kid-safe idiom explanations from local Xinhua cache.`);
+  } catch (err) {
+    console.warn('Skipping Xinhua idiom explanations:', err.message);
+  }
+}
 
 function extractConciseModernDef(ch, explanation) {
   if (!explanation || typeof explanation !== 'string') return '';
@@ -317,6 +358,8 @@ function getIdiomsForChar(ch) {
   list.sort((a, b) => b.freq - a.freq);
   const out = [];
   for (const item of list) {
+    // Only include idioms that have verified explanations when idiomDetailMap is loaded
+    if (idiomDetailMap.size > 0 && !idiomDetailMap.has(item.word)) continue;
     if (!out.includes(item.word)) {
       out.push(item.word);
       if (out.length >= 4) break;
@@ -348,6 +391,7 @@ const buckets = Array.from({ length: BUCKET_COUNT }, () => ({}));
 const radicalIndex = {};
 // pinyinIndex: { [toneless]: { [toned]: string[] } }
 const pinyinIndex = {};
+const usedIdiomsSet = new Set();
 
 let charCount = 0;
 let withRadical = 0;
@@ -448,6 +492,7 @@ for (const file of allFiles) {
   const idioms = getIdiomsForChar(ch);
   if (idioms.length > 0) {
     compact.id = idioms;
+    idioms.forEach((w) => usedIdiomsSet.add(w));
     withIdioms++;
   }
 
@@ -512,6 +557,16 @@ for (const key of Object.keys(pinyinIndex).sort()) {
 const pyJson = JSON.stringify(compactPinyinIndex);
 fs.writeFileSync(path.join(dataOutDir, 'index-pinyin.json'), pyJson, 'utf8');
 
+// Pack only the referenced idioms with full explanations into www/data/idioms.json
+const packedIdioms = {};
+for (const word of Array.from(usedIdiomsSet).sort()) {
+  if (idiomDetailMap.has(word)) {
+    packedIdioms[word] = idiomDetailMap.get(word);
+  }
+}
+const idiomsJson = JSON.stringify(packedIdioms);
+fs.writeFileSync(path.join(dataOutDir, 'idioms.json'), idiomsJson, 'utf8');
+
 // Copy Grades 3-6 textbook sync JSON (and remove legacy grade3.json if present)
 fs.rmSync(path.join(dataOutDir, 'grade3.json'), { force: true });
 fs.copyFileSync(syncGradesPath, path.join(dataOutDir, 'sync-grades.json'));
@@ -519,7 +574,8 @@ fs.copyFileSync(syncGradesPath, path.join(dataOutDir, 'sync-grades.json'));
 console.log(
   `Packed ${charCount} chars (${(totalBytes / 1024 / 1024).toFixed(2)} MB) | ` +
     `rad=${withRadical}, sn=${withStrokeNames}, words=${withWords}, poly=${withPoly}, ` +
-    `idioms=${withIdioms}, defs=${withDefs}, confusables=${withConfusables}`
+    `idioms=${withIdioms} (${Object.keys(packedIdioms).length} detailed, ${(Buffer.byteLength(idiomsJson) / 1024).toFixed(1)} KB), ` +
+    `defs=${withDefs}, confusables=${withConfusables}`
 );
 console.log(
   `Reverse indexes: radicals=${(Buffer.byteLength(radJson) / 1024).toFixed(1)} KB, ` +

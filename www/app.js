@@ -23,6 +23,8 @@
   let syncGradesData = null;
   let radicalIndexData = null;
   let pinyinIndexData = null;
+  let idiomsDetailData = null;
+  let activeIdiomWord = '';
   let toastTimer = null;
 
   const state = {
@@ -144,6 +146,15 @@
     wordsContainer: document.getElementById('wordsContainer'),
     idiomsSection: document.getElementById('idiomsSection'),
     idiomsContainer: document.getElementById('idiomsContainer'),
+    idiomDetailCard: document.getElementById('idiomDetailCard'),
+    idiomDetailWord: document.getElementById('idiomDetailWord'),
+    idiomDetailPinyin: document.getElementById('idiomDetailPinyin'),
+    idiomSpeakDetailBtn: document.getElementById('idiomSpeakDetailBtn'),
+    closeIdiomDetailBtn: document.getElementById('closeIdiomDetailBtn'),
+    idiomDetailExp: document.getElementById('idiomDetailExp'),
+    idiomDetailExample: document.getElementById('idiomDetailExample'),
+    idiomDetailOrigin: document.getElementById('idiomDetailOrigin'),
+    idiomDetailChars: document.getElementById('idiomDetailChars'),
     confusablesSection: document.getElementById('confusablesSection'),
     confusablesContainer: document.getElementById('confusablesContainer'),
 
@@ -395,6 +406,85 @@
     const resp = await fetch('./data/index-pinyin.json');
     pinyinIndexData = await resp.json();
     return pinyinIndexData;
+  }
+
+  async function loadIdiomsDetail() {
+    if (idiomsDetailData) return idiomsDetailData;
+    try {
+      const resp = await fetch('./data/idioms.json');
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      idiomsDetailData = await resp.json();
+    } catch (err) {
+      console.warn('Failed to load idioms.json:', err);
+      idiomsDetailData = {};
+    }
+    return idiomsDetailData;
+  }
+
+  function closeIdiomDetail() {
+    activeIdiomWord = '';
+    el.idiomDetailCard.classList.add('hidden');
+    el.idiomsContainer.querySelectorAll('.idiom-chip').forEach((b) => b.classList.remove('active'));
+  }
+
+  async function openIdiomDetail(idiom, clickedBtn) {
+    // 再次点击同一个成语则收起
+    if (activeIdiomWord === idiom && !el.idiomDetailCard.classList.contains('hidden')) {
+      closeIdiomDetail();
+      return;
+    }
+
+    activeIdiomWord = idiom;
+    el.idiomsContainer.querySelectorAll('.idiom-chip').forEach((b) => {
+      b.classList.toggle('active', b === clickedBtn);
+    });
+
+    speakText(idiom);
+
+    const dict = await loadIdiomsDetail();
+    if (activeIdiomWord !== idiom) return;
+    const info = dict[idiom];
+
+    el.idiomDetailWord.textContent = idiom;
+    el.idiomDetailPinyin.textContent = info?.p || getPinyin(idiom);
+
+    el.idiomDetailExp.innerHTML = `<span class="idiom-tag">意思</span>${
+      info?.e || '常用四字成语，可点击下方汉字逐个查看笔顺。'
+    }`;
+
+    if (info?.x) {
+      el.idiomDetailExample.innerHTML = `<span class="idiom-tag gold">例句</span>${info.x}`;
+      el.idiomDetailExample.classList.remove('hidden');
+    } else {
+      el.idiomDetailExample.classList.add('hidden');
+    }
+
+    if (info?.d) {
+      el.idiomDetailOrigin.innerHTML = `<span class="idiom-tag">出处</span>${info.d}`;
+      el.idiomDetailOrigin.classList.remove('hidden');
+    } else {
+      el.idiomDetailOrigin.classList.add('hidden');
+    }
+
+    // 拆出成语中的 4 个汉字，方便孩子一键查看其中任意字的田字格笔顺
+    el.idiomDetailChars.innerHTML = '<span class="idiom-char-label">查字笔顺：</span>';
+    Array.from(idiom).forEach((ch) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'idiom-char-pill' + (ch === state.currentChar ? ' current' : '');
+      btn.textContent = ch;
+      btn.addEventListener('click', () => {
+        if (ch !== state.currentChar) {
+          state.multiChars = Array.from(idiom);
+          el.charInput.value = idiom;
+          updateClearBtnVisibility();
+          selectCharacter(ch, { keepStrip: true });
+        }
+      });
+      el.idiomDetailChars.appendChild(btn);
+    });
+
+    el.idiomDetailCard.classList.remove('hidden');
   }
 
   // ==================== 持久化 & 艾宾浩斯复习算法 ====================
@@ -807,7 +897,8 @@
       el.wordsSection.classList.add('hidden');
     }
 
-    // 四字成语
+    // 四字成语（点击展开解读卡片）
+    closeIdiomDetail();
     if (hasIdioms) {
       el.idiomsSection.classList.remove('hidden');
       el.idiomsContainer.innerHTML = '';
@@ -815,8 +906,8 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'word-chip idiom-chip';
-        btn.innerHTML = `<span>${idiom}</span><span class="mini-spk">🔊</span>`;
-        btn.addEventListener('click', () => speakText(idiom));
+        btn.innerHTML = `<span>${idiom}</span><span class="mini-spk">解</span>`;
+        btn.addEventListener('click', () => openIdiomDetail(idiom, btn));
         el.idiomsContainer.appendChild(btn);
       });
     } else {
@@ -2278,6 +2369,13 @@
 
     el.openDictBtn.addEventListener('click', () => openDictModal('radical'));
     el.closeDictBtn.addEventListener('click', closeDictModal);
+    el.closeIdiomDetailBtn.addEventListener('click', closeIdiomDetail);
+    el.idiomSpeakDetailBtn.addEventListener('click', async () => {
+      if (!activeIdiomWord) return;
+      const dict = await loadIdiomsDetail();
+      const exp = dict[activeIdiomWord]?.e || '';
+      speakText(exp ? `${activeIdiomWord}。意思是：${exp}` : activeIdiomWord);
+    });
     el.dictModal.addEventListener('click', (e) => {
       if (e.target === el.dictModal) closeDictModal();
     });

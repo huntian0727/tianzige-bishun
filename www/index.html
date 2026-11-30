@@ -173,9 +173,25 @@
             <div id="idiomsSection" class="info-block hidden">
               <div class="section-header compact">
                 <h2>四字成语</h2>
-                <span class="section-tip">作文好词 · 点读</span>
+                <span class="section-tip">点成语看解读与例句</span>
               </div>
               <div id="idiomsContainer" class="word-row"></div>
+              <div id="idiomDetailCard" class="idiom-detail-card hidden">
+                <div class="idiom-detail-head">
+                  <div class="idiom-detail-title-wrap">
+                    <span id="idiomDetailWord" class="idiom-detail-word"></span>
+                    <span id="idiomDetailPinyin" class="idiom-detail-py"></span>
+                  </div>
+                  <div class="idiom-detail-tools">
+                    <button type="button" id="idiomSpeakDetailBtn" class="ghost-btn mini-print-btn" title="朗读成语与意思">🔊 读意思</button>
+                    <button type="button" id="closeIdiomDetailBtn" class="dialog-close-btn small-close" aria-label="收起解读">✕</button>
+                  </div>
+                </div>
+                <div id="idiomDetailExp" class="idiom-detail-row"></div>
+                <div id="idiomDetailExample" class="idiom-detail-row hidden"></div>
+                <div id="idiomDetailOrigin" class="idiom-detail-row origin hidden"></div>
+                <div id="idiomDetailChars" class="idiom-detail-chars"></div>
+              </div>
             </div>
 
             <div id="confusablesSection" class="info-block hidden">

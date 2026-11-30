@@ -841,6 +841,127 @@ html, body {
   border-color: rgba(217, 138, 27, 0.35);
 }
 
+.word-chip.idiom-chip.active {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.word-chip.idiom-chip.active .mini-spk {
+  opacity: 0.95;
+}
+
+/* 成语解读展开卡 */
+.idiom-detail-card {
+  margin-top: 10px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-pill);
+  border: 1.5px solid rgba(217, 138, 27, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.idiom-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border-warm);
+}
+
+.idiom-detail-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.idiom-detail-word {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-dark);
+}
+
+.idiom-detail-py {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.idiom-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dialog-close-btn.small-close {
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+
+.idiom-detail-row {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-dark);
+}
+
+.idiom-detail-row.origin {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.idiom-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 5px;
+  margin-right: 6px;
+}
+
+.idiom-tag.gold {
+  color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.idiom-detail-chars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.idiom-char-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.idiom-char-pill {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-warm);
+  border-radius: 7px;
+  background: var(--bg-card);
+  color: var(--ink-dark);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.idiom-char-pill.current {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+  background: var(--vermilion-soft);
+}
+
 .word-chip .mini-spk {
   font-size: 11px;
   opacity: 0.65;
