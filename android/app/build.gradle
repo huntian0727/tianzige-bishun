@@ -18,8 +18,8 @@ android {
         applicationId "com.tianzige.bishun"
         minSdk 21
         targetSdk 34
-        versionCode 3
-        versionName "1.1.0"
+        versionCode 4
+        versionName "1.2.0"
 
         buildConfigField "String", "GITHUB_REPO", "\"huntian0727/tianzige-bishun\""
     }
@@ -56,6 +56,6 @@ android {
 }
 
 dependencies {
-    // 娴犲懎绱╅崗?androidx.core 閻劋绨弽鍥у櫙 FileProvider閿涘奔绻氶梾婊冩倗閸濅胶澧濋幍瀣簚妞ゅ搫鍩勭拫鍐崳缁崵绮虹€瑰顥婇崳?
+    // 濞寸姴鎳庣槐鈺呭礂?androidx.core 闁活潿鍔嬬花顒勫冀閸パ冩珯 FileProvider闁挎稑濂旂换姘舵⒕濠婂啯鍊楅柛婵呰兌婢ф繈骞嶇€ｎ偅绨氬銈呮惈閸╁嫮鎷崘顓熷闯缂侇垵宕电划铏光偓鐟邦槼椤ュ﹪宕?
     implementation 'androidx.core:core:1.13.1'
 }

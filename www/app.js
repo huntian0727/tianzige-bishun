@@ -4,24 +4,38 @@
   const BUCKET_COUNT = 64;
   const HISTORY_KEY = 'tianzige_recent_chars_v1';
   const VOCAB_KEY = 'tianzige_vocab_book_v1';
-  const DEFAULT_EXAMPLES = ['瓣', '蝶', '朝', '舞', '燕', '铺', '融', '鼎'];
+  const THEME_KEY = 'tianzige_theme_v1';
+  const DEFAULT_EXAMPLES = ['瓣', '舞', '朝', '燕', '辨', '铺', '融', '蝶'];
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  // 艾宾浩斯复习间隔（天）：阶段 0=今日到期，1=1天后，2=3天后，3=7天后，4=已牢记
+  const STAGE_DAYS = [0, 1, 3, 7];
+
+  const THEMES = [
+    { id: 'paper', icon: '☀️', label: '暖纸', bg: '#FBF8F1', lightBars: true, stroke: '#232220', outline: '#E5DDD0', done: '#2C2B29' },
+    { id: 'eye', icon: '🌿', label: '护眼绿', bg: '#E9F2E7', lightBars: true, stroke: '#1F2E24', outline: '#D4E2D3', done: '#233529' },
+    { id: 'night', icon: '🌙', label: '夜间', bg: '#191B1A', lightBars: false, stroke: '#F2ECE3', outline: '#3B3E3C', done: '#DDD6CB' },
+  ];
 
   const GITHUB_RELEASES_URL = 'https://github.com/huntian0727/tianzige-bishun/releases';
   const GITHUB_LATEST_JSON_URL = 'https://github.com/huntian0727/tianzige-bishun/releases/latest/download/latest.json';
 
   const bucketCache = new Map();
-  let grade3Data = null;
+  let syncGradesData = null;
+  let radicalIndexData = null;
+  let pinyinIndexData = null;
   let toastTimer = null;
 
   const state = {
-    activeTab: 'lookup', // 'lookup' | 'grade3' | 'vocab'
+    activeTab: 'lookup', // 'lookup' | 'sync' | 'vocab'
+    themeIdx: 0,
     currentChar: '瓣',
     currentData: null,
     multiChars: [],
     history: [],
-    vocab: {}, // { [char]: { status: 'pending' | 'mastered', addedAt: number } }
-    vocabFilter: 'pending',
-    grade3Term: 'g3a',
+    vocab: {}, // { [char]: { stage: 0..4, nextReviewAt: number, addedAt: number } }
+    vocabFilter: 'due', // 'due' | 'learning' | 'mastered' | 'all'
+    syncGradeId: 'g3',
+    syncTermIdx: 0,
     gridMode: 'tian', // 'tian' | 'mi'
     practiceMode: 'demo', // 'demo' | 'trace' | 'dictate'
     speed: 1,
@@ -34,6 +48,15 @@
     playSessionId: 0,
   };
 
+  const dictUI = {
+    mode: 'radical', // 'radical' | 'pinyin'
+    radStroke: '3',
+    selectedRad: '',
+    selectedRest: 'all',
+    selectedLetter: 'a',
+    selectedSyllable: '',
+  };
+
   const updateState = {
     isDownloading: false,
     latestRelease: null,
@@ -41,19 +64,29 @@
 
   const dictation = {
     active: false,
+    mode: 'manual', // 'manual' | 'auto'
+    autoIntervalSec: 10,
+    autoPaused: false,
+    autoTimer: null,
+    autoSecondReadTimer: null,
+    autoRemaining: 10,
     title: '生字本听写',
-    queue: [],
+    queue: [], // Array<string> (single chars OR multi-char words!)
     index: 0,
     right: [],
     wrong: [],
+    batchWrongSet: new Set(),
     revealed: false,
     currentPromptPhrase: '',
   };
 
   const el = {
-    // Tabs & nav
+    // Theme & nav
+    themeToggleBtn: document.getElementById('themeToggleBtn'),
+    themeIcon: document.getElementById('themeIcon'),
+    themeLabel: document.getElementById('themeLabel'),
     tabLookup: document.getElementById('tabLookup'),
-    tabGrade3: document.getElementById('tabGrade3'),
+    tabSync: document.getElementById('tabSync'),
     tabVocab: document.getElementById('tabVocab'),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
     navVocabBadge: document.getElementById('navVocabBadge'),
@@ -62,6 +95,7 @@
     searchForm: document.getElementById('searchForm'),
     charInput: document.getElementById('charInput'),
     clearBtn: document.getElementById('clearBtn'),
+    openDictBtn: document.getElementById('openDictBtn'),
     multiCharStrip: document.getElementById('multiCharStrip'),
     quickLabel: document.getElementById('quickLabel'),
     quickChips: document.getElementById('quickChips'),
@@ -102,27 +136,34 @@
     practiceRestartBtn: document.getElementById('practiceRestartBtn'),
     practiceSwitchBtn: document.getElementById('practiceSwitchBtn'),
 
-    // Words & confusables
+    // Def / Words / Idioms / Confusables
     wordsCard: document.getElementById('wordsCard'),
+    defSection: document.getElementById('defSection'),
+    defText: document.getElementById('defText'),
     wordsSection: document.getElementById('wordsSection'),
     wordsContainer: document.getElementById('wordsContainer'),
+    idiomsSection: document.getElementById('idiomsSection'),
+    idiomsContainer: document.getElementById('idiomsContainer'),
     confusablesSection: document.getElementById('confusablesSection'),
     confusablesContainer: document.getElementById('confusablesContainer'),
 
-    // Breakdown
+    // Breakdown & Print
     breakdownCard: document.getElementById('breakdownCard'),
     breakdownTitle: document.getElementById('breakdownTitle'),
+    printCurrentBtn: document.getElementById('printCurrentBtn'),
     breakdownGrid: document.getElementById('breakdownGrid'),
 
-    // Grade 3 sync
+    // Sync grades 3-6
+    gradeBtns: Array.from(document.querySelectorAll('.grade-btn')),
     termBtns: Array.from(document.querySelectorAll('.term-btn')),
-    grade3Stats: document.getElementById('grade3Stats'),
-    grade3UnitsList: document.getElementById('grade3UnitsList'),
+    syncStats: document.getElementById('syncStats'),
+    syncUnitsList: document.getElementById('syncUnitsList'),
 
     // Vocab & dictation
     vocabMainView: document.getElementById('vocabMainView'),
     vocabSummaryText: document.getElementById('vocabSummaryText'),
     startVocabDictationBtn: document.getElementById('startVocabDictationBtn'),
+    printVocabBtn: document.getElementById('printVocabBtn'),
     batchAddForm: document.getElementById('batchAddForm'),
     batchAddInput: document.getElementById('batchAddInput'),
     vocabFilterBtns: Array.from(document.querySelectorAll('[data-vfilter]')),
@@ -133,13 +174,17 @@
     dictationSourceTitle: document.getElementById('dictationSourceTitle'),
     dictationProgressLabel: document.getElementById('dictationProgressLabel'),
     exitDictationBtn: document.getElementById('exitDictationBtn'),
+    dictationConfigBar: document.getElementById('dictationConfigBar'),
+    dictModeBtns: Array.from(document.querySelectorAll('[data-dmode]')),
+    autoIntervalGroup: document.getElementById('autoIntervalGroup'),
+    dictSecBtns: Array.from(document.querySelectorAll('[data-dsec]')),
     dictationActiveBody: document.getElementById('dictationActiveBody'),
     dictationSpeakBtn: document.getElementById('dictationSpeakBtn'),
     dictationSpeakText: document.getElementById('dictationSpeakText'),
     dictationHintToggleBtn: document.getElementById('dictationHintToggleBtn'),
     dictationHintText: document.getElementById('dictationHintText'),
     dictationAnswerWrap: document.getElementById('dictationAnswerWrap'),
-    dictationAnswerChar: document.getElementById('dictationAnswerChar'),
+    dictationAnswerCharsRow: document.getElementById('dictationAnswerCharsRow'),
     dictationAnswerPinyin: document.getElementById('dictationAnswerPinyin'),
     dictationAnswerWords: document.getElementById('dictationAnswerWords'),
     dictationStudyCharBtn: document.getElementById('dictationStudyCharBtn'),
@@ -148,13 +193,41 @@
     dictationJudgeRow: document.getElementById('dictationJudgeRow'),
     dictationWrongBtn: document.getElementById('dictationWrongBtn'),
     dictationRightBtn: document.getElementById('dictationRightBtn'),
+    dictationAutoBody: document.getElementById('dictationAutoBody'),
+    autoCountdownNum: document.getElementById('autoCountdownNum'),
+    autoStatusSub: document.getElementById('autoStatusSub'),
+    autoPauseBtn: document.getElementById('autoPauseBtn'),
+    autoReplayItemBtn: document.getElementById('autoReplayItemBtn'),
+    autoNextItemBtn: document.getElementById('autoNextItemBtn'),
+    autoFinishEarlyBtn: document.getElementById('autoFinishEarlyBtn'),
+    dictationBatchCheckBody: document.getElementById('dictationBatchCheckBody'),
+    batchCheckGrid: document.getElementById('batchCheckGrid'),
+    confirmBatchCheckBtn: document.getElementById('confirmBatchCheckBtn'),
     dictationSummaryBody: document.getElementById('dictationSummaryBody'),
     dictationSummaryTitle: document.getElementById('dictationSummaryTitle'),
     dictationSummaryScore: document.getElementById('dictationSummaryScore'),
     dictationWrongListWrap: document.getElementById('dictationWrongListWrap'),
     dictationWrongChars: document.getElementById('dictationWrongChars'),
+    dictationPrintWrongBtn: document.getElementById('dictationPrintWrongBtn'),
     dictationRetryWrongBtn: document.getElementById('dictationRetryWrongBtn'),
     dictationFinishBtn: document.getElementById('dictationFinishBtn'),
+
+    // Dictionary reverse lookup modal
+    dictModal: document.getElementById('dictModal'),
+    closeDictBtn: document.getElementById('closeDictBtn'),
+    dictTabBtns: Array.from(document.querySelectorAll('[data-dictmode]')),
+    dictRadicalPane: document.getElementById('dictRadicalPane'),
+    radCountRow: document.getElementById('radCountRow'),
+    radListGrid: document.getElementById('radListGrid'),
+    radResultArea: document.getElementById('radResultArea'),
+    radResultHeader: document.getElementById('radResultHeader'),
+    radRestRow: document.getElementById('radRestRow'),
+    radCharsGrid: document.getElementById('radCharsGrid'),
+    dictPinyinPane: document.getElementById('dictPinyinPane'),
+    pyFilterInput: document.getElementById('pyFilterInput'),
+    pyLetterRow: document.getElementById('pyLetterRow'),
+    pySyllablesRow: document.getElementById('pySyllablesRow'),
+    pyResultsArea: document.getElementById('pyResultsArea'),
 
     // Zoom modal
     zoomModal: document.getElementById('zoomModal'),
@@ -182,14 +255,46 @@
     toastBar: document.getElementById('toastBar'),
   };
 
-  // ==================== 工具函数 ====================
+  // ==================== 主题与工具 ====================
+  function getTheme() {
+    return THEMES[state.themeIdx] || THEMES[0];
+  }
+
+  function applyTheme(idx, notify = false) {
+    state.themeIdx = ((idx % THEMES.length) + THEMES.length) % THEMES.length;
+    const t = getTheme();
+    document.documentElement.setAttribute('data-theme', t.id);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', t.bg);
+    el.themeIcon.textContent = t.icon;
+    el.themeLabel.textContent = t.label;
+    try {
+      localStorage.setItem(THEME_KEY, t.id);
+    } catch (_) {}
+    if (window.AndroidTheme && typeof window.AndroidTheme.setSystemBars === 'function') {
+      try {
+        window.AndroidTheme.setSystemBars(t.bg, t.lightBars);
+      } catch (_) {}
+    }
+    if (notify) {
+      showToast(`已切换为「${t.label}」主题`);
+      // 重新渲染田字格和拆解图以适配深浅笔画色
+      if (state.currentData) {
+        renderBreakdownGrid(state.currentData);
+        if (state.practiceMode === 'demo') {
+          mountWriter(state.currentChar, state.currentData);
+        } else {
+          startQuizMode(state.practiceMode);
+        }
+      }
+    }
+  }
+
   function showToast(msg) {
     el.toastBar.textContent = msg;
     el.toastBar.classList.remove('hidden');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      el.toastBar.classList.add('hidden');
-    }, 1900);
+    toastTimer = setTimeout(() => el.toastBar.classList.add('hidden'), 2000);
   }
 
   function extractHanzi(text) {
@@ -197,13 +302,16 @@
     return text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g) || [];
   }
 
-  function getPinyin(char, single = false) {
+  function getPinyin(text, single = false) {
     try {
       if (window.pinyinPro && typeof window.pinyinPro.pinyin === 'function') {
-        const multi = window.pinyinPro.pinyin(char, { multiple: true, type: 'array' });
-        const unique = Array.from(new Set(multi)).filter(Boolean);
-        if (unique.length > 0) {
-          return single ? unique[0] : unique.slice(0, 3).join(' / ');
+        const chars = Array.from(text);
+        if (chars.length === 1) {
+          const multi = window.pinyinPro.pinyin(text, { multiple: true, type: 'array' });
+          const unique = Array.from(new Set(multi)).filter(Boolean);
+          if (unique.length > 0) return single ? unique[0] : unique.slice(0, 3).join(' / ');
+        } else {
+          return window.pinyinPro.pinyin(text);
         }
       }
     } catch (_) {}
@@ -212,13 +320,11 @@
 
   function speakText(text) {
     if (!text) return;
-    // 1. 优先调用 Android 原生离线中文 TTS
     if (window.AndroidTts && typeof window.AndroidTts.speak === 'function') {
       try {
         if (window.AndroidTts.speak(text)) return;
       } catch (_) {}
     }
-    // 2. 降级使用浏览器 Web Speech API（PC 调试或部分设备）
     if (typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined') {
       try {
         window.speechSynthesis.cancel();
@@ -232,11 +338,23 @@
     showToast('当前设备未开启系统中文语音引擎');
   }
 
+  function stopSpeaking() {
+    if (window.AndroidTts && typeof window.AndroidTts.stop === 'function') {
+      try {
+        window.AndroidTts.stop();
+      } catch (_) {}
+    }
+    if (typeof window.speechSynthesis !== 'undefined') {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+  }
+
   async function loadCharData(char) {
     const code = char.codePointAt(0);
     const bucketIdx = code % BUCKET_COUNT;
     const bucketName = `b${String(bucketIdx).padStart(2, '0')}`;
-
     let bucket = bucketCache.get(bucketName);
     if (!bucket) {
       try {
@@ -252,21 +370,61 @@
     return bucket[char] || null;
   }
 
-  async function loadGrade3Data() {
-    if (grade3Data) return grade3Data;
+  async function loadSyncGradesData() {
+    if (syncGradesData) return syncGradesData;
     try {
-      const resp = await fetch('./data/grade3.json');
+      const resp = await fetch('./data/sync-grades.json');
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      grade3Data = await resp.json();
+      syncGradesData = await resp.json();
     } catch (err) {
-      console.warn('Failed to load grade3.json:', err);
-      grade3Data = { terms: [] };
+      console.warn('Failed to load sync-grades.json:', err);
+      syncGradesData = { grades: [] };
     }
-    return grade3Data;
+    return syncGradesData;
   }
 
-  // ==================== 本地持久化（历史 & 生字本） ====================
+  async function loadRadicalIndex() {
+    if (radicalIndexData) return radicalIndexData;
+    const resp = await fetch('./data/index-radicals.json');
+    radicalIndexData = await resp.json();
+    return radicalIndexData;
+  }
+
+  async function loadPinyinIndex() {
+    if (pinyinIndexData) return pinyinIndexData;
+    const resp = await fetch('./data/index-pinyin.json');
+    pinyinIndexData = await resp.json();
+    return pinyinIndexData;
+  }
+
+  // ==================== 持久化 & 艾宾浩斯复习算法 ====================
+  function normalizeVocabEntry(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { stage: 0, nextReviewAt: 0, addedAt: Date.now() };
+    }
+    if (typeof raw.stage === 'number') {
+      return {
+        stage: raw.stage,
+        nextReviewAt: typeof raw.nextReviewAt === 'number' ? raw.nextReviewAt : 0,
+        addedAt: raw.addedAt || Date.now(),
+      };
+    }
+    // 兼容 v1.1.0 数据结构
+    if (raw.status === 'mastered') {
+      return { stage: 4, nextReviewAt: Number.MAX_SAFE_INTEGER, addedAt: raw.addedAt || Date.now() };
+    }
+    return { stage: 0, nextReviewAt: 0, addedAt: raw.addedAt || Date.now() };
+  }
+
   function loadStorage() {
+    try {
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme) {
+        const idx = THEMES.findIndex((t) => t.id === savedTheme);
+        if (idx >= 0) state.themeIdx = idx;
+      }
+    } catch (_) {}
+
     try {
       const rawH = localStorage.getItem(HISTORY_KEY);
       if (rawH) {
@@ -282,7 +440,11 @@
       if (rawV) {
         const parsed = JSON.parse(rawV);
         if (parsed && typeof parsed === 'object') {
-          state.vocab = parsed;
+          const normalized = {};
+          for (const [ch, val] of Object.entries(parsed)) {
+            if (ch && ch.length > 0) normalized[ch] = normalizeVocabEntry(val);
+          }
+          state.vocab = normalized;
         }
       }
     } catch (_) {}
@@ -303,66 +465,210 @@
     updateFavButtonUI();
   }
 
-  function setVocabStatus(char, status) {
-    if (!char) return;
-    if (status === null) {
-      delete state.vocab[char];
-    } else {
-      state.vocab[char] = {
-        status,
-        addedAt: state.vocab[char]?.addedAt || Date.now(),
-      };
+  function isVocabDue(entry, now = Date.now()) {
+    if (!entry) return false;
+    return entry.stage < 4 && (entry.nextReviewAt || 0) <= now;
+  }
+
+  function isVocabMastered(entry) {
+    return !!entry && entry.stage >= 4;
+  }
+
+  function getVocabStageLabel(entry, now = Date.now()) {
+    if (!entry) return '';
+    if (entry.stage >= 4) return '已牢记 ✓';
+    if (isVocabDue(entry, now)) {
+      return entry.stage === 0 ? '今日待复习' : `到期复习(${STAGE_DAYS[entry.stage]}天)`;
     }
+    const daysLeft = Math.max(1, Math.ceil((entry.nextReviewAt - now) / DAY_MS));
+    return `${daysLeft}天后复习`;
+  }
+
+  function addOrResetVocab(char) {
+    if (!char) return;
+    state.vocab[char] = {
+      stage: 0,
+      nextReviewAt: 0,
+      addedAt: state.vocab[char]?.addedAt || Date.now(),
+    };
+    persistVocab();
+  }
+
+  function advanceVocabReview(char) {
+    if (!char) return;
+    const prev = state.vocab[char] || { stage: 0, nextReviewAt: 0, addedAt: Date.now() };
+    const nextStage = Math.min(4, prev.stage + 1);
+    const nextReviewAt =
+      nextStage >= 4 ? Number.MAX_SAFE_INTEGER : Date.now() + STAGE_DAYS[nextStage] * DAY_MS;
+    state.vocab[char] = {
+      stage: nextStage,
+      nextReviewAt,
+      addedAt: prev.addedAt,
+    };
+    persistVocab();
+  }
+
+  function removeVocab(char) {
+    if (!char) return;
+    delete state.vocab[char];
     persistVocab();
   }
 
   function getVocabEntries(filter = 'all') {
+    const now = Date.now();
     const entries = Object.entries(state.vocab)
-      .map(([ch, info]) => ({ ch, status: info.status || 'pending', addedAt: info.addedAt || 0 }))
-      .sort((a, b) => b.addedAt - a.addedAt);
-    if (filter === 'pending') return entries.filter((e) => e.status !== 'mastered');
-    if (filter === 'mastered') return entries.filter((e) => e.status === 'mastered');
+      .map(([ch, info]) => ({ ch, ...info }))
+      .sort((a, b) => {
+        const aDue = isVocabDue(a, now) ? 1 : 0;
+        const bDue = isVocabDue(b, now) ? 1 : 0;
+        if (aDue !== bDue) return bDue - aDue;
+        return (b.addedAt || 0) - (a.addedAt || 0);
+      });
+    if (filter === 'due') return entries.filter((e) => isVocabDue(e, now));
+    if (filter === 'learning') return entries.filter((e) => e.stage < 4 && !isVocabDue(e, now));
+    if (filter === 'mastered') return entries.filter((e) => e.stage >= 4);
     return entries;
   }
 
   function updateVocabBadge() {
-    const pendingCount = getVocabEntries('pending').length;
-    el.navVocabBadge.textContent = pendingCount > 99 ? '99+' : String(pendingCount);
-    el.navVocabBadge.classList.toggle('hidden', pendingCount === 0);
+    const dueCount = getVocabEntries('due').length;
+    el.navVocabBadge.textContent = dueCount > 99 ? '99+' : String(dueCount);
+    el.navVocabBadge.classList.toggle('hidden', dueCount === 0);
   }
 
   function updateFavButtonUI() {
     const entry = state.vocab[state.currentChar];
     if (entry) {
       el.favToggleBtn.classList.add('saved');
-      el.favToggleBtn.textContent = entry.status === 'mastered' ? '★ 已掌握' : '★ 生字本';
+      el.favToggleBtn.textContent = entry.stage >= 4 ? '★ 已牢记' : '★ 生字本';
     } else {
       el.favToggleBtn.classList.remove('saved');
       el.favToggleBtn.textContent = '☆ 收藏';
     }
   }
 
+  // ==================== A4 田字格字帖生成与打印 ====================
+  async function printCopybook(title, rawChars) {
+    const chars = Array.from(new Set(extractHanzi(Array.isArray(rawChars) ? rawChars.join('') : rawChars)));
+    if (chars.length === 0) {
+      showToast('没有可生成字帖的汉字');
+      return;
+    }
+
+    showToast(`正在排版 ${chars.length} 字 A4 田字格字帖...`);
+
+    const items = [];
+    for (const ch of chars) {
+      const data = await loadCharData(ch);
+      items.push({
+        ch,
+        py: getPinyin(ch, true) || '',
+        rad: data?.r || '',
+        strokesCount: data?.strokes?.length || 0,
+        strokes: data?.strokes || null,
+      });
+    }
+
+    const transform = window.HanziWriter.getScalingTransform(100, 100, 10).transform;
+    const COLS = 10; // 每行 10 格：1 格范字 + 3 格描红 + 6 格空白临摹
+
+    function buildCellSvg(strokes, fillColor, fallbackCh) {
+      let glyphHtml = '';
+      if (strokes && strokes.length > 0 && fillColor) {
+        const paths = strokes.map((d) => `<path d="${d}" fill="${fillColor}"/>`).join('');
+        glyphHtml = `<g transform="${transform}">${paths}</g>`;
+      } else if (fallbackCh && fillColor) {
+        glyphHtml = `<text x="50" y="76" text-anchor="middle" font-size="72" font-family="KaiTi, STKaiti, serif" fill="${fillColor}">${fallbackCh}</text>`;
+      }
+      return `<svg viewBox="0 0 100 100" class="tz">
+        <rect x="0.8" y="0.8" width="98.4" height="98.4" fill="#FFFFFF" stroke="#D9534F" stroke-width="1.3"/>
+        <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB8B5" stroke-width="0.8" stroke-dasharray="3,2.5"/>
+        <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB8B5" stroke-width="0.8" stroke-dasharray="3,2.5"/>
+        ${glyphHtml}
+      </svg>`;
+    }
+
+    const rowsHtml = items
+      .map((item) => {
+        const cells = [];
+        for (let c = 0; c < COLS; c++) {
+          let fill = null;
+          if (c === 0) fill = '#1E1E1E';
+          else if (c <= 3) fill = '#D4CFC7';
+          cells.push(buildCellSvg(item.strokes, fill, item.ch));
+        }
+        const meta = [
+          item.py ? `<b>${item.py}</b>` : '',
+          item.rad ? `部首：${item.rad}` : '',
+          item.strokesCount ? `共${item.strokesCount}画` : '',
+        ]
+          .filter(Boolean)
+          .join(' &nbsp;·&nbsp; ');
+        return `<div class="row-block">
+          <div class="row-meta">${meta}</div>
+          <div class="cells-row">${cells.join('')}</div>
+        </div>`;
+      })
+      .join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<title>${title}</title>
+<style>
+  @page { size: A4 portrait; margin: 11mm 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0; font-family: "PingFang SC","Microsoft YaHei",sans-serif; color: #222; background: #fff; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.5px solid #D9534F; padding-bottom: 6px; margin-bottom: 10px; }
+  .sheet-head h1 { margin: 0; font-size: 16pt; color: #222; }
+  .sheet-head .info { font-size: 10pt; color: #666; }
+  .row-block { page-break-inside: avoid; break-inside: avoid; margin-bottom: 9px; }
+  .row-meta { font-size: 9.5pt; color: #555; margin-bottom: 3px; }
+  .row-meta b { font-size: 11pt; color: #222; }
+  .cells-row { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0; border-right: 0.6px solid #D9534F; }
+  .tz { width: 100%; height: auto; display: block; }
+</style>
+</head>
+<body>
+  <div class="sheet-head">
+    <h1>${title}</h1>
+    <div class="info">姓名：__________ &nbsp; 日期：____月____日</div>
+  </div>
+  ${rowsHtml}
+</body>
+</html>`;
+
+    if (window.AndroidPrint && typeof window.AndroidPrint.printHtml === 'function') {
+      window.AndroidPrint.printHtml(title, html);
+    } else {
+      const win = window.open('', '_blank');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        setTimeout(() => win.print(), 300);
+      } else {
+        showToast('请允许弹出窗口以预览打印字帖');
+      }
+    }
+  }
+
   // ==================== 导航切换 ====================
   function switchTab(tabName) {
     state.activeTab = tabName;
-    if (tabName !== 'lookup') {
-      stopPlayback();
-    }
+    if (tabName !== 'lookup') stopPlayback();
 
     el.tabLookup.classList.toggle('hidden', tabName !== 'lookup');
-    el.tabGrade3.classList.toggle('hidden', tabName !== 'grade3');
+    el.tabSync.classList.toggle('hidden', tabName !== 'sync');
     el.tabVocab.classList.toggle('hidden', tabName !== 'vocab');
 
-    el.navItems.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === tabName);
-    });
+    el.navItems.forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tabName));
 
-    if (tabName === 'grade3') {
-      renderGrade3Page();
-    } else if (tabName === 'vocab') {
-      if (!dictation.active) {
-        renderVocabPage();
-      }
+    if (tabName === 'sync') {
+      renderSyncPage();
+    } else if (tabName === 'vocab' && !dictation.active) {
+      renderVocabPage();
     }
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -379,9 +685,7 @@
       btn.type = 'button';
       btn.className = 'quick-chip' + (ch === state.currentChar ? ' active' : '');
       btn.textContent = ch;
-      btn.addEventListener('click', () => {
-        selectCharacter(ch, { fromQuick: true });
-      });
+      btn.addEventListener('click', () => selectCharacter(ch, { fromQuick: true }));
       el.quickChips.appendChild(btn);
     });
   }
@@ -401,9 +705,7 @@
       btn.className = 'strip-char-btn' + (ch === state.currentChar ? ' active' : '');
       btn.textContent = ch;
       btn.setAttribute('aria-label', `查看第${idx + 1}个字：${ch}`);
-      btn.addEventListener('click', () => {
-        selectCharacter(ch, { keepStrip: true });
-      });
+      btn.addEventListener('click', () => selectCharacter(ch, { keepStrip: true }));
       el.multiCharStrip.appendChild(btn);
     });
   }
@@ -444,17 +746,26 @@
   }
 
   function renderWordsAndConfusables(char, data) {
-    const hasPoly = data && Array.isArray(data.pw) && data.pw.length >= 2;
-    const hasSimpleWords = data && Array.isArray(data.w) && data.w.length > 0;
+    const hasDef = !!(data && data.df);
+    const hasPoly = !!(data && Array.isArray(data.pw) && data.pw.length >= 2);
+    const hasSimpleWords = !!(data && Array.isArray(data.w) && data.w.length > 0);
     const hasWords = hasPoly || hasSimpleWords;
-    const hasConfusables = data && Array.isArray(data.cf) && data.cf.length > 0;
+    const hasIdioms = !!(data && Array.isArray(data.id) && data.id.length > 0);
+    const hasConfusables = !!(data && Array.isArray(data.cf) && data.cf.length > 0);
 
-    if (!hasWords && !hasConfusables) {
+    if (!hasDef && !hasWords && !hasIdioms && !hasConfusables) {
       el.wordsCard.classList.add('hidden');
       return;
     }
-
     el.wordsCard.classList.remove('hidden');
+
+    // 简明释义
+    if (hasDef) {
+      el.defSection.classList.remove('hidden');
+      el.defText.textContent = data.df;
+    } else {
+      el.defSection.classList.add('hidden');
+    }
 
     // 常用组词 & 多音字分组
     if (hasWords) {
@@ -465,12 +776,10 @@
         data.pw.forEach(([py, words]) => {
           const row = document.createElement('div');
           row.className = 'word-row';
-
           const tag = document.createElement('span');
           tag.className = 'poly-py-tag';
           tag.textContent = py;
           row.appendChild(tag);
-
           words.forEach((w) => {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -498,7 +807,23 @@
       el.wordsSection.classList.add('hidden');
     }
 
-    // 易混形近字对比
+    // 四字成语
+    if (hasIdioms) {
+      el.idiomsSection.classList.remove('hidden');
+      el.idiomsContainer.innerHTML = '';
+      data.id.forEach((idiom) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'word-chip idiom-chip';
+        btn.innerHTML = `<span>${idiom}</span><span class="mini-spk">🔊</span>`;
+        btn.addEventListener('click', () => speakText(idiom));
+        el.idiomsContainer.appendChild(btn);
+      });
+    } else {
+      el.idiomsSection.classList.add('hidden');
+    }
+
+    // 易混形近字
     if (hasConfusables) {
       el.confusablesSection.classList.remove('hidden');
       el.confusablesContainer.innerHTML = '';
@@ -510,9 +835,7 @@
         const py = getPinyin(c, true);
         btn.innerHTML = `<span>${c}</span><span class="cf-py">${py}</span>`;
         btn.addEventListener('click', () => {
-          if (c !== state.currentChar) {
-            selectCharacter(c, { fromQuick: true });
-          }
+          if (c !== state.currentChar) selectCharacter(c, { fromQuick: true });
         });
         el.confusablesContainer.appendChild(btn);
       });
@@ -522,21 +845,13 @@
   }
 
   function updatePlayButtonUI() {
-    if (state.isPlaying) {
-      el.playPauseIcon.textContent = '⏸';
-      el.playPauseLabel.textContent = '暂停';
-    } else {
-      el.playPauseIcon.textContent = '▶';
-      el.playPauseLabel.textContent = '播放笔顺';
-    }
+    el.playPauseIcon.textContent = state.isPlaying ? '⏸' : '▶';
+    el.playPauseLabel.textContent = state.isPlaying ? '暂停' : '播放笔顺';
   }
 
   function getStrokeLabel(step) {
     const sn = state.currentData?.sn;
-    if (Array.isArray(sn) && sn[step - 1]) {
-      return sn[step - 1];
-    }
-    return '';
+    return Array.isArray(sn) && sn[step - 1] ? sn[step - 1] : '';
   }
 
   function updateStepIndicator(step, total) {
@@ -552,9 +867,7 @@
 
   function highlightBreakdownTile(stepIndex) {
     const tiles = el.breakdownGrid.querySelectorAll('.step-tile');
-    tiles.forEach((tile, idx) => {
-      tile.classList.toggle('active', idx + 1 === stepIndex);
-    });
+    tiles.forEach((tile, idx) => tile.classList.toggle('active', idx + 1 === stepIndex));
   }
 
   function stopPlayback() {
@@ -569,7 +882,6 @@
     updatePlayButtonUI();
   }
 
-  // 切换 演示 / 描红 / 默写 模式
   function setPracticeMode(mode) {
     state.practiceMode = mode;
     el.modeTabBtns.forEach((btn) => {
@@ -580,7 +892,6 @@
 
     const isWriting = mode === 'trace' || mode === 'dictate';
     el.mainGridBox.classList.toggle('is-writing', isWriting);
-
     if (!state.currentData) return;
 
     stopPlayback();
@@ -606,6 +917,7 @@
     if (!state.currentData) return;
     const total = state.currentData.strokes.length;
     const showOutline = mode === 'trace';
+    const theme = getTheme();
 
     el.hanziTarget.innerHTML = '';
     const size = Math.max(240, Math.round(el.mainGridBox.clientWidth || 300));
@@ -617,8 +929,8 @@
       padding: padding,
       showOutline: showOutline,
       showCharacter: false,
-      outlineColor: '#DDD3C3',
-      strokeColor: '#232220',
+      outlineColor: theme.outline,
+      strokeColor: theme.stroke,
       drawingColor: '#1E6B5A',
       highlightColor: '#D93829',
       drawingWidth: Math.round(size * 0.078),
@@ -699,6 +1011,7 @@
     el.modeTabs.classList.remove('hidden');
     el.breakdownCard.classList.remove('hidden');
 
+    const theme = getTheme();
     const size = Math.max(240, Math.round(el.mainGridBox.clientWidth || 300));
     const padding = Math.round(size * 0.085);
 
@@ -708,9 +1021,9 @@
       padding: padding,
       showOutline: true,
       showCharacter: true,
-      outlineColor: '#E5DDD0',
-      strokeColor: '#232220',
-      radicalColor: '#232220',
+      outlineColor: theme.outline,
+      strokeColor: theme.stroke,
+      radicalColor: theme.stroke,
       highlightColor: '#D93829',
       strokeAnimationSpeed: state.speed,
       delayBetweenStrokes: Math.round(320 / Math.sqrt(state.speed)),
@@ -728,7 +1041,6 @@
 
     const runCycle = async (fromStep) => {
       if (sessionId !== state.playSessionId) return;
-
       await renderStaticUpTo(fromStep - 1, false, sessionId);
       if (sessionId !== state.playSessionId) return;
 
@@ -738,17 +1050,11 @@
         updateStepIndicator(step, total);
         highlightBreakdownTile(step);
 
-        await new Promise((resolve) => {
-          state.writer.animateStroke(step - 1, {
-            onComplete: resolve,
-          });
-        });
-
+        await new Promise((resolve) => state.writer.animateStroke(step - 1, { onComplete: resolve }));
         if (sessionId !== state.playSessionId) return;
 
         if (step < total) {
-          const pauseMs = Math.round(280 / state.speed);
-          await new Promise((r) => setTimeout(r, pauseMs));
+          await new Promise((r) => setTimeout(r, Math.round(280 / state.speed)));
         }
       }
 
@@ -756,9 +1062,7 @@
 
       if (state.loop) {
         await new Promise((r) => setTimeout(r, 950));
-        if (sessionId === state.playSessionId) {
-          runCycle(1);
-        }
+        if (sessionId === state.playSessionId) runCycle(1);
       } else {
         state.isPlaying = false;
         updatePlayButtonUI();
@@ -773,6 +1077,7 @@
     const mySession = guardSessionId ?? ++state.playSessionId;
     const total = state.currentData.strokes.length;
     const clamped = Math.max(0, Math.min(count, total));
+    const theme = getTheme();
 
     el.hanziTarget.innerHTML = '';
     const size = Math.max(240, Math.round(el.mainGridBox.clientWidth || 300));
@@ -784,8 +1089,8 @@
       padding: padding,
       showOutline: true,
       showCharacter: false,
-      outlineColor: '#E5DDD0',
-      strokeColor: '#232220',
+      outlineColor: theme.outline,
+      strokeColor: theme.stroke,
       highlightColor: '#D93829',
       strokeAnimationSpeed: state.speed,
       delayBetweenStrokes: 0,
@@ -798,9 +1103,7 @@
       writer._options.strokeAnimationSpeed = 10000;
       for (let i = 0; i < staticCount; i++) {
         if (mySession !== state.playSessionId) return;
-        await new Promise((resolve) => {
-          writer.animateStroke(i, { onComplete: resolve });
-        });
+        await new Promise((resolve) => writer.animateStroke(i, { onComplete: resolve }));
       }
       writer._options.strokeAnimationSpeed = state.speed;
     }
@@ -811,9 +1114,7 @@
       state.currentStep = clamped;
       updateStepIndicator(clamped, total);
       highlightBreakdownTile(clamped);
-      await new Promise((resolve) => {
-        writer.animateStroke(clamped - 1, { onComplete: resolve });
-      });
+      await new Promise((resolve) => writer.animateStroke(clamped - 1, { onComplete: resolve }));
     }
   }
 
@@ -821,6 +1122,7 @@
     el.breakdownGrid.innerHTML = '';
     if (!data || !Array.isArray(data.strokes)) return;
 
+    const theme = getTheme();
     const strokes = data.strokes;
     const medians = data.medians || [];
     const strokeNames = Array.isArray(data.sn) ? data.sn : [];
@@ -830,6 +1132,7 @@
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const isMi = state.gridMode === 'mi';
     const transformData = window.HanziWriter.getScalingTransform(1024, 1024, 88);
+    const dashColor = theme.id === 'night' ? '#5B3E3B' : '#F0CFC9';
 
     strokes.forEach((_, stepIdx) => {
       const tile = document.createElement('button');
@@ -865,11 +1168,11 @@
         svg.appendChild(line);
       };
 
-      addLine('512', '0', '512', '1024', '#F0CFC9', '10', '34,26');
-      addLine('0', '512', '1024', '512', '#F0CFC9', '10', '34,26');
+      addLine('512', '0', '512', '1024', dashColor, '10', '34,26');
+      addLine('0', '512', '1024', '512', dashColor, '10', '34,26');
       if (isMi) {
-        addLine('0', '0', '1024', '1024', '#F5DCD6', '8', '30,28');
-        addLine('1024', '0', '0', '1024', '#F5DCD6', '8', '30,28');
+        addLine('0', '0', '1024', '1024', dashColor, '8', '30,28');
+        addLine('1024', '0', '0', '1024', dashColor, '8', '30,28');
       }
 
       const g = document.createElementNS(SVG_NS, 'g');
@@ -878,20 +1181,20 @@
       strokes.forEach((d) => {
         const p = document.createElementNS(SVG_NS, 'path');
         p.setAttribute('d', d);
-        p.setAttribute('fill', '#EAE3D6');
+        p.setAttribute('fill', theme.outline);
         g.appendChild(p);
       });
 
       for (let j = 0; j < stepIdx; j++) {
         const p = document.createElementNS(SVG_NS, 'path');
         p.setAttribute('d', strokes[j]);
-        p.setAttribute('fill', '#2C2B29');
+        p.setAttribute('fill', theme.done);
         g.appendChild(p);
       }
 
       const activePath = document.createElementNS(SVG_NS, 'path');
       activePath.setAttribute('d', strokes[stepIdx]);
-      activePath.setAttribute('fill', '#D93829');
+      activePath.setAttribute('fill', '#E24536');
       g.appendChild(activePath);
 
       if (medians[stepIdx] && medians[stepIdx].length > 0) {
@@ -931,6 +1234,7 @@
 
     state.currentChar = char;
     state.currentStep = 0;
+    updateStepIndicator(0, 0);
     state.practiceMode = 'demo';
     el.modeTabBtns.forEach((b) => b.classList.toggle('active', b.dataset.mode === 'demo'));
     el.mainGridBox.classList.remove('is-writing');
@@ -943,16 +1247,13 @@
       updateClearBtnVisibility();
     }
 
-    if (!options.skipHistory) {
-      saveHistory(char);
-    }
+    if (!options.skipHistory) saveHistory(char);
 
     renderMultiCharStrip();
     renderQuickChips();
     updateFavButtonUI();
 
-    const pinyin = getPinyin(char);
-    el.pinyinText.textContent = pinyin || char;
+    el.pinyinText.textContent = getPinyin(char) || char;
     el.strokeCountBadge.textContent = '加载中...';
 
     const data = await loadCharData(char);
@@ -976,6 +1277,12 @@
   function handleSearchInput(rawText, isSubmit = false) {
     const chars = extractHanzi(rawText);
     if (chars.length === 0) {
+      // 如果用户输入了纯拼音（如 "bian"），贴心地打开拼音反查字典并填入！
+      const trimmed = (rawText || '').trim().toLowerCase();
+      if (isSubmit && /^[a-zü]{1,6}$/.test(trimmed)) {
+        openDictModal('pinyin', trimmed);
+        return;
+      }
       if (isSubmit) el.charInput.focus();
       return;
     }
@@ -1000,33 +1307,244 @@
     }
   }
 
-  // ==================== 三年级同步写字表 ====================
-  async function renderGrade3Page() {
-    const data = await loadGrade3Data();
-    const term = (data.terms || []).find((t) => t.id === state.grade3Term) || data.terms?.[0];
+  // ==================== 离线字典反查（部首查字 / 拼音查字） ====================
+  async function openDictModal(initialMode = 'radical', initialPinyin = '') {
+    el.dictModal.classList.remove('hidden');
+    await setDictMode(initialMode);
+    if (initialMode === 'pinyin' && initialPinyin) {
+      el.pyFilterInput.value = initialPinyin;
+      renderPinyinLookup(initialPinyin);
+    }
+  }
+
+  function closeDictModal() {
+    el.dictModal.classList.add('hidden');
+  }
+
+  async function setDictMode(mode) {
+    dictUI.mode = mode;
+    el.dictTabBtns.forEach((b) => b.classList.toggle('active', b.dataset.dictmode === mode));
+    el.dictRadicalPane.classList.toggle('hidden', mode !== 'radical');
+    el.dictPinyinPane.classList.toggle('hidden', mode !== 'pinyin');
+
+    if (mode === 'radical') {
+      await loadRadicalIndex();
+      renderRadicalStrokeBar();
+    } else {
+      await loadPinyinIndex();
+      renderPinyinLetters();
+      renderPinyinLookup(el.pyFilterInput.value.trim().toLowerCase());
+    }
+  }
+
+  function renderRadicalStrokeBar() {
+    const counts = Object.keys(radicalIndexData || {}).sort((a, b) => Number(a) - Number(b));
+    if (!counts.includes(dictUI.radStroke) && counts.length > 0) dictUI.radStroke = counts[0];
+    el.radCountRow.innerHTML = '';
+    counts.forEach((rc) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn' + (rc === dictUI.radStroke ? ' active' : '');
+      btn.textContent = `${rc}画`;
+      btn.addEventListener('click', () => {
+        dictUI.radStroke = rc;
+        dictUI.selectedRad = '';
+        renderRadicalStrokeBar();
+      });
+      el.radCountRow.appendChild(btn);
+    });
+    renderRadicalGrid();
+  }
+
+  function renderRadicalGrid() {
+    const radsObj = radicalIndexData?.[dictUI.radStroke] || {};
+    const rads = Object.keys(radsObj);
+    if (!dictUI.selectedRad || !radsObj[dictUI.selectedRad]) {
+      dictUI.selectedRad = rads[0] || '';
+      dictUI.selectedRest = 'all';
+    }
+    el.radListGrid.innerHTML = '';
+    rads.forEach((rad) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rad-btn' + (rad === dictUI.selectedRad ? ' active' : '');
+      btn.textContent = rad;
+      btn.addEventListener('click', () => {
+        dictUI.selectedRad = rad;
+        dictUI.selectedRest = 'all';
+        renderRadicalGrid();
+      });
+      el.radListGrid.appendChild(btn);
+    });
+    renderRadicalResultChars();
+  }
+
+  function renderRadicalResultChars() {
+    const restMap = radicalIndexData?.[dictUI.radStroke]?.[dictUI.selectedRad];
+    if (!restMap) {
+      el.radResultArea.classList.add('hidden');
+      return;
+    }
+    el.radResultArea.classList.remove('hidden');
+    const restKeys = Object.keys(restMap).sort((a, b) => Number(a) - Number(b));
+    const totalChars = restKeys.reduce((s, k) => s + Array.from(restMap[k]).length, 0);
+    el.radResultHeader.textContent = `部首「${dictUI.selectedRad}」（共 ${totalChars} 字）· 按除部首画数筛选：`;
+
+    el.radRestRow.innerHTML = '';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'seg-btn' + (dictUI.selectedRest === 'all' ? ' active' : '');
+    allBtn.textContent = '全部';
+    allBtn.addEventListener('click', () => {
+      dictUI.selectedRest = 'all';
+      renderRadicalResultChars();
+    });
+    el.radRestRow.appendChild(allBtn);
+
+    restKeys.forEach((rk) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn' + (dictUI.selectedRest === rk ? ' active' : '');
+      btn.textContent = `${rk}画`;
+      btn.addEventListener('click', () => {
+        dictUI.selectedRest = rk;
+        renderRadicalResultChars();
+      });
+      el.radRestRow.appendChild(btn);
+    });
+
+    const chosenKeys = dictUI.selectedRest === 'all' ? restKeys : [dictUI.selectedRest];
+    const charList = [];
+    chosenKeys.forEach((rk) => {
+      for (const ch of Array.from(restMap[rk] || '')) charList.push(ch);
+    });
+
+    el.radCharsGrid.innerHTML = '';
+    charList.slice(0, 120).forEach((ch) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dict-char-btn';
+      btn.textContent = ch;
+      btn.addEventListener('click', () => {
+        closeDictModal();
+        switchTab('lookup');
+        selectCharacter(ch, { fromQuick: true });
+      });
+      el.radCharsGrid.appendChild(btn);
+    });
+  }
+
+  function renderPinyinLetters() {
+    const letters = 'abcdefghjklmnopqrstwxyz'.split('');
+    el.pyLetterRow.innerHTML = '';
+    letters.forEach((ltr) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn' + (ltr === dictUI.selectedLetter ? ' active' : '');
+      btn.textContent = ltr.toUpperCase();
+      btn.addEventListener('click', () => {
+        dictUI.selectedLetter = ltr;
+        dictUI.selectedSyllable = '';
+        el.pyFilterInput.value = '';
+        renderPinyinLetters();
+        renderPinyinLookup('');
+      });
+      el.pyLetterRow.appendChild(btn);
+    });
+  }
+
+  function renderPinyinLookup(query) {
+    const allKeys = Object.keys(pinyinIndexData || {});
+    const cleanQ = (query || '').toLowerCase().replace(/ü/g, 'v').replace(/[^a-z]/g, '');
+
+    let matchedSyllables;
+    if (cleanQ) {
+      matchedSyllables = allKeys.filter((k) => k.startsWith(cleanQ));
+      if (matchedSyllables.length === 0) {
+        matchedSyllables = allKeys.filter((k) => k.includes(cleanQ));
+      }
+    } else {
+      matchedSyllables = allKeys.filter((k) => k.startsWith(dictUI.selectedLetter));
+    }
+
+    if (!dictUI.selectedSyllable || !matchedSyllables.includes(dictUI.selectedSyllable)) {
+      dictUI.selectedSyllable = matchedSyllables[0] || '';
+    }
+
+    el.pySyllablesRow.innerHTML = '';
+    matchedSyllables.slice(0, 30).forEach((syl) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'seg-btn' + (syl === dictUI.selectedSyllable ? ' active' : '');
+      btn.textContent = syl.replace(/v/g, 'ü');
+      btn.addEventListener('click', () => {
+        dictUI.selectedSyllable = syl;
+        renderPinyinLookup(query);
+      });
+      el.pySyllablesRow.appendChild(btn);
+    });
+
+    el.pyResultsArea.innerHTML = '';
+    const toneObj = pinyinIndexData?.[dictUI.selectedSyllable];
+    if (!toneObj) {
+      el.pyResultsArea.innerHTML = '<div class="empty-state">未找到该拼音，请检查拼写（例如输入 bian、chao）。</div>';
+      return;
+    }
+
+    Object.entries(toneObj).forEach(([toned, charsStr]) => {
+      const group = document.createElement('div');
+      group.className = 'py-tone-group';
+      const title = document.createElement('div');
+      title.className = 'py-tone-title';
+      title.textContent = toned;
+      group.appendChild(title);
+
+      const grid = document.createElement('div');
+      grid.className = 'dict-chars-grid';
+      Array.from(charsStr).slice(0, 60).forEach((ch) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dict-char-btn';
+        btn.textContent = ch;
+        btn.addEventListener('click', () => {
+          closeDictModal();
+          switchTab('lookup');
+          selectCharacter(ch, { fromQuick: true });
+        });
+        grid.appendChild(btn);
+      });
+      group.appendChild(grid);
+      el.pyResultsArea.appendChild(group);
+    });
+  }
+
+  // ==================== 3~6 年级同步字词页 ====================
+  async function renderSyncPage() {
+    const data = await loadSyncGradesData();
+    const grade = (data.grades || []).find((g) => g.id === state.syncGradeId) || data.grades?.[0];
+    if (!grade) return;
+    const term = grade.terms[state.syncTermIdx] || grade.terms[0];
     if (!term) return;
 
-    el.termBtns.forEach((b) => b.classList.toggle('active', b.dataset.term === term.id));
+    el.gradeBtns.forEach((b) => b.classList.toggle('active', b.dataset.grade === grade.id));
+    el.termBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.termIdx) === state.syncTermIdx));
 
     let totalLessons = 0;
     const uniqueChars = new Set();
-    let masteredInTerm = 0;
+    let masteredCount = 0;
 
     term.units.forEach((u) => {
       totalLessons += u.lessons.length;
       u.lessons.forEach((l) => {
-        for (const ch of extractHanzi(l.chars)) {
-          uniqueChars.add(ch);
-        }
+        for (const ch of extractHanzi(l.chars)) uniqueChars.add(ch);
       });
     });
-
     uniqueChars.forEach((ch) => {
-      if (state.vocab[ch]?.status === 'mastered') masteredInTerm++;
+      if (isVocabMastered(state.vocab[ch])) masteredCount++;
     });
 
-    el.grade3Stats.textContent = `${term.subtitle} · 共 ${totalLessons} 课 ${uniqueChars.size} 字 · 已掌握 ${masteredInTerm} 字`;
-    el.grade3UnitsList.innerHTML = '';
+    el.syncStats.textContent = `${term.title} · ${term.subtitle} · 共 ${totalLessons} 课 ${uniqueChars.size} 字（已牢记 ${masteredCount} 字）`;
+    el.syncUnitsList.innerHTML = '';
 
     term.units.forEach((unit) => {
       const card = document.createElement('section');
@@ -1040,8 +1558,8 @@
       unit.lessons.forEach((lesson) => {
         const block = document.createElement('div');
         block.className = 'lesson-block';
-
         const chars = Array.from(new Set(extractHanzi(lesson.chars)));
+        const words = Array.isArray(lesson.words) ? lesson.words : [];
 
         const head = document.createElement('div');
         head.className = 'lesson-head';
@@ -1050,25 +1568,45 @@
         lTitle.textContent = `${lesson.title}（${chars.length}字）`;
         head.appendChild(lTitle);
 
-        const dictBtn = document.createElement('button');
-        dictBtn.type = 'button';
-        dictBtn.className = 'ghost-btn accent-outline';
-        dictBtn.textContent = '🔊 本课听写';
-        dictBtn.addEventListener('click', () => {
-          startDictationSession(chars, `${lesson.title} 听写`);
-        });
-        head.appendChild(dictBtn);
+        const tools = document.createElement('div');
+        tools.className = 'lesson-tools';
+
+        const charDictBtn = document.createElement('button');
+        charDictBtn.type = 'button';
+        charDictBtn.className = 'lesson-tool-btn accent';
+        charDictBtn.textContent = '🔊 字听写';
+        charDictBtn.addEventListener('click', () => startDictationSession(chars, `${lesson.title} 生字听写`));
+        tools.appendChild(charDictBtn);
+
+        if (words.length > 0) {
+          const wordDictBtn = document.createElement('button');
+          wordDictBtn.type = 'button';
+          wordDictBtn.className = 'lesson-tool-btn accent';
+          wordDictBtn.textContent = '🔊 词听写';
+          wordDictBtn.addEventListener('click', () => startDictationSession(words, `${lesson.title} 词语听写`));
+          tools.appendChild(wordDictBtn);
+        }
+
+        const printBtn = document.createElement('button');
+        printBtn.type = 'button';
+        printBtn.className = 'lesson-tool-btn';
+        printBtn.textContent = '🖨 字帖';
+        printBtn.addEventListener('click', () => printCopybook(`${term.title} ${lesson.title} 练字帖`, chars));
+        tools.appendChild(printBtn);
+
+        head.appendChild(tools);
         block.appendChild(head);
 
+        // 会写字按钮
         const grid = document.createElement('div');
         grid.className = 'lesson-chars-grid';
         chars.forEach((ch) => {
           const btn = document.createElement('button');
           btn.type = 'button';
           const v = state.vocab[ch];
-          btn.className = 'lesson-char-btn' + (v?.status === 'mastered' ? ' mastered' : '');
+          btn.className = 'lesson-char-btn' + (isVocabMastered(v) ? ' mastered' : '');
           btn.textContent = ch;
-          if (v?.status === 'mastered') {
+          if (isVocabMastered(v)) {
             const dot = document.createElement('span');
             dot.className = 'status-dot ok';
             dot.textContent = '✓';
@@ -1089,25 +1627,51 @@
           grid.appendChild(btn);
         });
         block.appendChild(grid);
+
+        // 重点词语条
+        if (words.length > 0) {
+          const wStrip = document.createElement('div');
+          wStrip.className = 'lesson-words-strip';
+          words.forEach((w) => {
+            const wBtn = document.createElement('button');
+            wBtn.type = 'button';
+            wBtn.className = 'lesson-word-pill';
+            wBtn.textContent = w;
+            wBtn.addEventListener('click', () => {
+              speakText(w);
+              const wChars = extractHanzi(w);
+              if (wChars.length > 0) {
+                state.multiChars = wChars;
+                el.charInput.value = w;
+                updateClearBtnVisibility();
+                switchTab('lookup');
+                selectCharacter(wChars[0], { keepStrip: true });
+              }
+            });
+            wStrip.appendChild(wBtn);
+          });
+          block.appendChild(wStrip);
+        }
+
         card.appendChild(block);
       });
 
-      el.grade3UnitsList.appendChild(card);
+      el.syncUnitsList.appendChild(card);
     });
   }
 
-  // ==================== 生字本 & 听写模式 ====================
+  // ==================== 生字本 & 艾宾浩斯复习 ====================
   function renderVocabPage() {
     el.vocabMainView.classList.remove('hidden');
     el.dictationView.classList.add('hidden');
 
-    const pending = getVocabEntries('pending');
+    const now = Date.now();
+    const due = getVocabEntries('due');
+    const learning = getVocabEntries('learning');
     const mastered = getVocabEntries('mastered');
-    el.vocabSummaryText.textContent = `待练习 ${pending.length} 字 · 已掌握 ${mastered.length} 字`;
+    el.vocabSummaryText.textContent = `今日待复习 ${due.length} 字 · 巩固中 ${learning.length} 字 · 已牢记 ${mastered.length} 字`;
 
-    el.vocabFilterBtns.forEach((b) => {
-      b.classList.toggle('active', b.dataset.vfilter === state.vocabFilter);
-    });
+    el.vocabFilterBtns.forEach((b) => b.classList.toggle('active', b.dataset.vfilter === state.vocabFilter));
 
     const list = getVocabEntries(state.vocabFilter);
     el.vocabGrid.innerHTML = '';
@@ -1118,9 +1682,18 @@
     }
     el.vocabEmptyState.classList.add('hidden');
 
-    list.forEach(({ ch, status }) => {
+    list.forEach((entry) => {
+      const { ch } = entry;
+      const dueNow = isVocabDue(entry, now);
+      const isMast = isVocabMastered(entry);
+
       const card = document.createElement('div');
-      card.className = 'vocab-item' + (status === 'mastered' ? ' mastered' : '');
+      card.className = 'vocab-item' + (isMast ? ' mastered' : dueNow ? ' due' : '');
+
+      const stageTag = document.createElement('span');
+      stageTag.className = 'vocab-stage-tag';
+      stageTag.textContent = getVocabStageLabel(entry, now);
+      card.appendChild(stageTag);
 
       const trigger = document.createElement('button');
       trigger.type = 'button';
@@ -1137,10 +1710,11 @@
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
-      toggleBtn.className = 'mini-act-btn' + (status === 'mastered' ? '' : ' ok');
-      toggleBtn.textContent = status === 'mastered' ? '重练' : '会了';
+      toggleBtn.className = 'mini-act-btn' + (isMast ? '' : ' ok');
+      toggleBtn.textContent = isMast ? '重练' : '会了';
       toggleBtn.addEventListener('click', () => {
-        setVocabStatus(ch, status === 'mastered' ? 'pending' : 'mastered');
+        if (isMast) addOrResetVocab(ch);
+        else advanceVocabReview(ch);
         renderVocabPage();
       });
 
@@ -1149,7 +1723,7 @@
       delBtn.className = 'mini-act-btn';
       delBtn.textContent = '移除';
       delBtn.addEventListener('click', () => {
-        setVocabStatus(ch, null);
+        removeVocab(ch);
         renderVocabPage();
       });
 
@@ -1160,67 +1734,230 @@
     });
   }
 
-  async function startDictationSession(chars, title = '生字本听写') {
-    const clean = Array.from(new Set(chars.filter(Boolean)));
+  // ==================== 听写系统（单字/整词 + 手动/自动连播） ====================
+  function clearAutoTimers() {
+    if (dictation.autoTimer) {
+      clearInterval(dictation.autoTimer);
+      dictation.autoTimer = null;
+    }
+    if (dictation.autoSecondReadTimer) {
+      clearTimeout(dictation.autoSecondReadTimer);
+      dictation.autoSecondReadTimer = null;
+    }
+  }
+
+  async function buildDictationSpeech(item) {
+    const chars = extractHanzi(item);
+    if (chars.length === 1) {
+      const data = await loadCharData(chars[0]);
+      const primaryWord = data?.w?.[0] || '';
+      return {
+        phrase: primaryWord ? `${primaryWord}的${chars[0]}，${chars[0]}` : `${chars[0]}，${chars[0]}`,
+        label: primaryWord ? `听读：${primaryWord}` : '再报读一遍',
+        data,
+      };
+    }
+    return {
+      phrase: `${item}，${item}`,
+      label: `听读词语（${chars.length}字）`,
+      data: null,
+    };
+  }
+
+  function updateDictationModeUI() {
+    el.dictModeBtns.forEach((b) => b.classList.toggle('active', b.dataset.dmode === dictation.mode));
+    el.autoIntervalGroup.classList.toggle('hidden', dictation.mode !== 'auto');
+    el.dictSecBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.dsec) === dictation.autoIntervalSec));
+  }
+
+  async function startDictationSession(items, title = '生字本听写') {
+    const clean = Array.from(new Set((items || []).map((s) => String(s).trim()).filter(Boolean)));
     if (clean.length === 0) {
-      showToast('生字本里还没有待听写的字');
+      showToast('没有可听写的字词');
       return;
     }
 
+    clearAutoTimers();
     dictation.active = true;
+    dictation.autoPaused = false;
     dictation.title = title;
     dictation.queue = clean;
     dictation.index = 0;
     dictation.right = [];
     dictation.wrong = [];
+    dictation.batchWrongSet = new Set();
     dictation.revealed = false;
 
     switchTab('vocab');
     el.vocabMainView.classList.add('hidden');
     el.dictationView.classList.remove('hidden');
-    el.dictationActiveBody.classList.remove('hidden');
+    el.dictationConfigBar.classList.remove('hidden');
+    el.dictationBatchCheckBody.classList.add('hidden');
     el.dictationSummaryBody.classList.add('hidden');
     el.dictationSourceTitle.textContent = title;
+    updateDictationModeUI();
 
-    await renderCurrentDictationItem();
+    if (dictation.mode === 'auto') {
+      el.dictationActiveBody.classList.add('hidden');
+      el.dictationAutoBody.classList.remove('hidden');
+      await runAutoDictationItem();
+    } else {
+      el.dictationAutoBody.classList.add('hidden');
+      el.dictationActiveBody.classList.remove('hidden');
+      await renderCurrentManualItem();
+    }
   }
 
-  async function renderCurrentDictationItem() {
+  async function renderCurrentManualItem() {
+    clearAutoTimers();
     if (dictation.index >= dictation.queue.length) {
       showDictationSummary();
       return;
     }
 
-    const ch = dictation.queue[dictation.index];
+    const item = dictation.queue[dictation.index];
+    const chars = extractHanzi(item);
     dictation.revealed = false;
 
-    el.dictationProgressLabel.textContent = `第 ${dictation.index + 1} / ${dictation.queue.length} 个`;
+    el.dictationProgressLabel.textContent = `第 ${dictation.index + 1} / ${dictation.queue.length} 题`;
     el.dictationAnswerWrap.classList.add('hidden');
     el.dictationRevealRow.classList.remove('hidden');
     el.dictationJudgeRow.classList.add('hidden');
     el.dictationHintText.classList.add('hidden');
     el.dictationHintToggleBtn.textContent = '显示拼音提示';
 
-    const data = await loadCharData(ch);
-    const py = getPinyin(ch);
-    const primaryWord = data?.w?.[0] || '';
-    const hintParts = [py || ch];
-    if (data?.r) hintParts.push(`${data.r}部`);
-    if (data?.strokes?.length) hintParts.push(`共${data.strokes.length}画`);
-    el.dictationHintText.textContent = hintParts.join(' · ');
+    const speech = await buildDictationSpeech(item);
+    const py = getPinyin(item);
 
-    el.dictationAnswerChar.textContent = ch;
-    el.dictationAnswerPinyin.textContent = py || ch;
-    el.dictationAnswerWords.textContent = data?.w?.length ? `组词：${data.w.slice(0, 3).join('、')}` : '';
+    if (chars.length === 1 && speech.data) {
+      const parts = [py || item];
+      if (speech.data.r) parts.push(`${speech.data.r}部`);
+      if (speech.data.strokes?.length) parts.push(`共${speech.data.strokes.length}画`);
+      el.dictationHintText.textContent = parts.join(' · ');
+      el.dictationAnswerWords.textContent = speech.data.w?.length ? `组词：${speech.data.w.slice(0, 3).join('、')}` : '';
+    } else {
+      el.dictationHintText.textContent = `${py}（共 ${chars.length} 字）`;
+      el.dictationAnswerWords.textContent = '';
+    }
 
-    // 像家长报听写一样播报：“花瓣的瓣，瓣”
-    dictation.currentPromptPhrase = primaryWord ? `${primaryWord}的${ch}，${ch}` : `${ch}，${ch}`;
-    el.dictationSpeakText.textContent = primaryWord ? `听读：${primaryWord}` : '再报读一遍';
-    speakText(dictation.currentPromptPhrase);
+    el.dictationAnswerCharsRow.innerHTML = '';
+    chars.forEach((ch) => {
+      const box = document.createElement('div');
+      box.className = 'dictation-mini-stage';
+      box.innerHTML = `<span>${ch}</span>`;
+      el.dictationAnswerCharsRow.appendChild(box);
+    });
+    el.dictationAnswerPinyin.textContent = py || item;
+
+    dictation.currentPromptPhrase = speech.phrase;
+    el.dictationSpeakText.textContent = speech.label;
+    speakText(speech.phrase);
+  }
+
+  async function runAutoDictationItem() {
+    clearAutoTimers();
+    if (!dictation.active || dictation.mode !== 'auto') return;
+    if (dictation.index >= dictation.queue.length) {
+      openBatchCheckView();
+      return;
+    }
+
+    const item = dictation.queue[dictation.index];
+    const speech = await buildDictationSpeech(item);
+    dictation.currentPromptPhrase = speech.phrase;
+    dictation.autoRemaining = dictation.autoIntervalSec;
+    dictation.autoPaused = false;
+    el.autoPauseBtn.textContent = '⏸ 暂停连播';
+
+    el.dictationProgressLabel.textContent = `第 ${dictation.index + 1} / ${dictation.queue.length} 题`;
+    el.autoCountdownNum.textContent = `${dictation.autoRemaining}s`;
+    el.autoStatusSub.textContent = `正在播报第 ${dictation.index + 1} 题（第 1 遍）`;
+
+    speakText(`第${dictation.index + 1}个，${speech.phrase}`);
+
+    dictation.autoSecondReadTimer = setTimeout(() => {
+      if (!dictation.active || dictation.autoPaused || dictation.mode !== 'auto') return;
+      el.autoStatusSub.textContent = `正在播报第 ${dictation.index + 1} 题（第 2 遍）`;
+      speakText(speech.phrase);
+    }, 2600);
+
+    dictation.autoTimer = setInterval(() => {
+      if (!dictation.active || dictation.autoPaused || dictation.mode !== 'auto') return;
+      dictation.autoRemaining -= 1;
+      if (dictation.autoRemaining <= 0) {
+        clearAutoTimers();
+        dictation.index += 1;
+        runAutoDictationItem();
+      } else {
+        el.autoCountdownNum.textContent = `${dictation.autoRemaining}s`;
+      }
+    }, 1000);
+  }
+
+  function openBatchCheckView() {
+    clearAutoTimers();
+    stopSpeaking();
+    el.dictationConfigBar.classList.add('hidden');
+    el.dictationActiveBody.classList.add('hidden');
+    el.dictationAutoBody.classList.add('hidden');
+    el.dictationSummaryBody.classList.add('hidden');
+    el.dictationBatchCheckBody.classList.remove('hidden');
+
+    dictation.batchWrongSet = new Set();
+    el.batchCheckGrid.innerHTML = '';
+
+    dictation.queue.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'batch-check-item';
+      const py = getPinyin(item);
+      btn.innerHTML = `
+        <span class="batch-item-word">${item}</span>
+        <span class="batch-item-py">${idx + 1}. ${py}</span>
+        <span class="batch-item-flag">✓ 写对了</span>
+      `;
+      btn.addEventListener('click', () => {
+        const flag = btn.querySelector('.batch-item-flag');
+        if (dictation.batchWrongSet.has(item)) {
+          dictation.batchWrongSet.delete(item);
+          btn.classList.remove('wrong');
+          flag.textContent = '✓ 写对了';
+        } else {
+          dictation.batchWrongSet.add(item);
+          btn.classList.add('wrong');
+          flag.textContent = '✗ 写错了';
+        }
+      });
+      el.batchCheckGrid.appendChild(btn);
+    });
+  }
+
+  function finalizeBatchCheck() {
+    dictation.right = [];
+    dictation.wrong = [];
+    dictation.queue.forEach((item) => {
+      const chars = extractHanzi(item);
+      if (dictation.batchWrongSet.has(item)) {
+        dictation.wrong.push(item);
+        chars.forEach((c) => addOrResetVocab(c));
+      } else {
+        dictation.right.push(item);
+        chars.forEach((c) => {
+          if (state.vocab[c]) advanceVocabReview(c);
+        });
+      }
+    });
+    el.dictationBatchCheckBody.classList.add('hidden');
+    showDictationSummary();
   }
 
   function showDictationSummary() {
+    clearAutoTimers();
+    stopSpeaking();
+    el.dictationConfigBar.classList.add('hidden');
     el.dictationActiveBody.classList.add('hidden');
+    el.dictationAutoBody.classList.add('hidden');
+    el.dictationBatchCheckBody.classList.add('hidden');
     el.dictationSummaryBody.classList.remove('hidden');
 
     const total = dictation.queue.length;
@@ -1229,13 +1966,16 @@
     const rate = total > 0 ? Math.round((rightCount / total) * 100) : 100;
 
     el.dictationSummaryTitle.textContent = wrongCount === 0 ? '全部写对，太棒了！' : '本次听写完成';
-    el.dictationSummaryScore.textContent = `共听写 ${total} 字 · 写对 ${rightCount} 字 · 错字 ${wrongCount} 字（正确率 ${rate}%）`;
+    el.dictationSummaryScore.textContent = `共听写 ${total} 题 · 写对 ${rightCount} 题 · 错题 ${wrongCount} 题（正确率 ${rate}%）`;
 
-    if (wrongCount > 0) {
+    const wrongChars = Array.from(new Set(extractHanzi(dictation.wrong.join(''))));
+
+    if (wrongChars.length > 0) {
       el.dictationWrongListWrap.classList.remove('hidden');
       el.dictationRetryWrongBtn.classList.remove('hidden');
+      el.dictationPrintWrongBtn.classList.remove('hidden');
       el.dictationWrongChars.innerHTML = '';
-      dictation.wrong.forEach((ch) => {
+      wrongChars.forEach((ch) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'lesson-char-btn';
@@ -1250,16 +1990,14 @@
     } else {
       el.dictationWrongListWrap.classList.add('hidden');
       el.dictationRetryWrongBtn.classList.add('hidden');
+      el.dictationPrintWrongBtn.classList.add('hidden');
     }
   }
 
   function exitDictation() {
+    clearAutoTimers();
+    stopSpeaking();
     dictation.active = false;
-    if (window.AndroidTts && typeof window.AndroidTts.stop === 'function') {
-      try {
-        window.AndroidTts.stop();
-      } catch (_) {}
-    }
     renderVocabPage();
   }
 
@@ -1283,6 +2021,7 @@
     el.zoomFallbackChar.classList.add('hidden');
     el.zoomReplayBtn.classList.remove('hidden');
 
+    const theme = getTheme();
     requestAnimationFrame(() => {
       const size = Math.max(280, Math.round(el.zoomGridBox.clientWidth || 360));
       const padding = Math.round(size * 0.085);
@@ -1292,8 +2031,8 @@
         padding: padding,
         showOutline: true,
         showCharacter: true,
-        outlineColor: '#E5DDD0',
-        strokeColor: '#232220',
+        outlineColor: theme.outline,
+        strokeColor: theme.stroke,
         strokeAnimationSpeed: state.speed,
         delayBetweenStrokes: Math.round(300 / Math.sqrt(state.speed)),
         charDataLoader: () => state.currentData,
@@ -1318,10 +2057,10 @@
   function getCurrentAppVersion() {
     if (window.AndroidUpdater && typeof window.AndroidUpdater.getAppVersion === 'function') {
       try {
-        return window.AndroidUpdater.getAppVersion() || '1.1.0';
+        return window.AndroidUpdater.getAppVersion() || '1.2.0';
       } catch (_) {}
     }
-    return '1.1.0';
+    return '1.2.0';
   }
 
   function setDialogActions(buttons) {
@@ -1408,11 +2147,7 @@
           openExternalUrl(info.apkUrl || info.htmlUrl || GITHUB_RELEASES_URL);
         },
       },
-      {
-        label: '取消下载',
-        variant: 'danger',
-        onClick: () => window.AndroidUpdater.cancelDownload(),
-      },
+      { label: '取消下载', variant: 'danger', onClick: () => window.AndroidUpdater.cancelDownload() },
     ]);
     window.AndroidUpdater.downloadAndInstall(info.apkUrl, info.apkName || 'tianzige-bishun.apk');
   }
@@ -1482,7 +2217,6 @@
     }
     updateState.isDownloading = false;
     const rel = updateState.latestRelease;
-
     if (st.state === 'ready') {
       el.updateModalTitle.textContent = '下载完成';
       el.updateStatusText.textContent = '新版安装包已就绪，正在调起系统安装界面；如未弹出请点击下方「立即安装」。';
@@ -1517,15 +2251,14 @@
 
   // ==================== 事件绑定 ====================
   function bindEvents() {
-    el.navItems.forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-    });
+    el.themeToggleBtn.addEventListener('click', () => applyTheme(state.themeIdx + 1, true));
+    el.navItems.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
+    // 搜索与字典反查
     el.searchForm.addEventListener('submit', (e) => {
       e.preventDefault();
       handleSearchInput(el.charInput.value, true);
     });
-
     el.charInput.addEventListener('input', updateClearBtnVisibility);
     el.charInput.addEventListener('compositionend', () => {
       updateClearBtnVisibility();
@@ -1535,7 +2268,6 @@
         selectCharacter(chars[0], { keepStrip: true });
       }
     });
-
     el.clearBtn.addEventListener('click', () => {
       el.charInput.value = '';
       state.multiChars = [];
@@ -1544,19 +2276,30 @@
       el.charInput.focus();
     });
 
+    el.openDictBtn.addEventListener('click', () => openDictModal('radical'));
+    el.closeDictBtn.addEventListener('click', closeDictModal);
+    el.dictModal.addEventListener('click', (e) => {
+      if (e.target === el.dictModal) closeDictModal();
+    });
+    el.dictTabBtns.forEach((btn) => btn.addEventListener('click', () => setDictMode(btn.dataset.dictmode)));
+    el.pyFilterInput.addEventListener('input', () => {
+      dictUI.selectedSyllable = '';
+      renderPinyinLookup(el.pyFilterInput.value);
+    });
+
+    // 主田字格操作
     el.speakCharBtn.addEventListener('click', () => {
       const firstWord = state.currentData?.w?.[0];
       speakText(firstWord ? `${state.currentChar}，${firstWord}` : state.currentChar);
     });
-
     el.favToggleBtn.addEventListener('click', () => {
       const ch = state.currentChar;
       if (state.vocab[ch]) {
-        setVocabStatus(ch, null);
+        removeVocab(ch);
         showToast(`已将「${ch}」移出生字本`);
       } else {
-        setVocabStatus(ch, 'pending');
-        showToast(`已将「${ch}」加入生字本`);
+        addOrResetVocab(ch);
+        showToast(`已将「${ch}」加入今日待复习`);
       }
     });
 
@@ -1565,93 +2308,85 @@
     el.closeZoomBtn.addEventListener('click', closeZoomModal);
     el.zoomReplayBtn.addEventListener('click', () => state.zoomWriter?.animateCharacter());
 
-    // 模式切换：演示 / 描红 / 默写
-    el.modeTabBtns.forEach((btn) => {
-      btn.addEventListener('click', () => setPracticeMode(btn.dataset.mode));
+    el.printCurrentBtn.addEventListener('click', () => {
+      const charsToPrint = state.multiChars.length > 1 ? state.multiChars : [state.currentChar];
+      printCopybook(`田字格练字帖 · ${charsToPrint.join('')}`, charsToPrint);
     });
 
+    el.modeTabBtns.forEach((btn) => btn.addEventListener('click', () => setPracticeMode(btn.dataset.mode)));
     el.practiceHintBtn.addEventListener('click', () => {
       if (state.writer && state.currentData) {
-        const idx = Math.min(state.quizStrokeIndex, state.currentData.strokes.length - 1);
-        state.writer.highlightStroke(idx);
+        state.writer.highlightStroke(Math.min(state.quizStrokeIndex, state.currentData.strokes.length - 1));
       }
     });
-
     el.practiceRestartBtn.addEventListener('click', () => {
-      if (state.practiceMode === 'trace' || state.practiceMode === 'dictate') {
-        startQuizMode(state.practiceMode);
-      }
+      if (state.practiceMode === 'trace' || state.practiceMode === 'dictate') startQuizMode(state.practiceMode);
     });
-
     el.practiceSwitchBtn.addEventListener('click', () => {
       setPracticeMode(state.practiceMode === 'trace' ? 'dictate' : 'trace');
     });
 
-    // 播放控制
+    // 演示控制
     el.playPauseBtn.addEventListener('click', () => {
       if (!state.currentData) return;
       if (state.isPlaying) {
         stopPlayback();
       } else {
         const total = state.currentData.strokes.length;
-        const start = state.currentStep > 0 && state.currentStep < total ? state.currentStep + 1 : 1;
-        playFromStep(start);
+        playFromStep(state.currentStep > 0 && state.currentStep < total ? state.currentStep + 1 : 1);
       }
     });
-
     el.replayBtn.addEventListener('click', () => {
       if (!state.currentData) return;
       stopPlayback();
       playFromStep(1);
     });
-
     el.prevStepBtn.addEventListener('click', () => {
       if (!state.currentData) return;
       stopPlayback();
       const total = state.currentData.strokes.length;
-      const prev = state.currentStep <= 1 ? total : state.currentStep - 1;
-      renderStaticUpTo(prev, true);
+      renderStaticUpTo(state.currentStep <= 1 ? total : state.currentStep - 1, true);
     });
-
     el.nextStepBtn.addEventListener('click', () => {
       if (!state.currentData) return;
       stopPlayback();
       const total = state.currentData.strokes.length;
-      const next = state.currentStep >= total ? 1 : state.currentStep + 1;
-      renderStaticUpTo(next, true);
+      renderStaticUpTo(state.currentStep >= total ? 1 : state.currentStep + 1, true);
     });
-
     el.speedBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const nextSpeed = Number(btn.dataset.speed) || 1;
-        state.speed = nextSpeed;
+        state.speed = Number(btn.dataset.speed) || 1;
         el.speedBtns.forEach((b) => b.classList.toggle('active', b === btn));
-        if (state.writer) state.writer._options.strokeAnimationSpeed = nextSpeed;
+        if (state.writer) state.writer._options.strokeAnimationSpeed = state.speed;
       });
     });
-
     el.loopBtn.addEventListener('click', () => {
       state.loop = !state.loop;
       el.loopBtn.classList.toggle('active', state.loop);
       el.loopBtn.setAttribute('aria-pressed', String(state.loop));
     });
 
-    // 三年级同步学期切换
+    // 3~6 年级同步页切换
+    el.gradeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.syncGradeId = btn.dataset.grade;
+        renderSyncPage();
+      });
+    });
     el.termBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.grade3Term = btn.dataset.term;
-        renderGrade3Page();
+        state.syncTermIdx = Number(btn.dataset.termIdx) || 0;
+        renderSyncPage();
       });
     });
 
-    // 生字本事件
+    // 生字本与打印
     el.vocabFilterBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         state.vocabFilter = btn.dataset.vfilter;
         renderVocabPage();
       });
     });
-
     el.batchAddForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const chars = Array.from(new Set(extractHanzi(el.batchAddInput.value)));
@@ -1659,87 +2394,144 @@
         showToast('请输入或粘贴至少一个汉字');
         return;
       }
-      chars.forEach((ch) => setVocabStatus(ch, 'pending'));
+      chars.forEach((ch) => addOrResetVocab(ch));
       el.batchAddInput.value = '';
-      state.vocabFilter = 'pending';
+      state.vocabFilter = 'due';
       renderVocabPage();
-      showToast(`已加入 ${chars.length} 个生字到待练习`);
+      showToast(`已加入 ${chars.length} 个生字到今日待复习`);
     });
-
     el.startVocabDictationBtn.addEventListener('click', () => {
-      const pending = getVocabEntries('pending').map((e) => e.ch);
-      const list = pending.length > 0 ? pending : getVocabEntries('all').map((e) => e.ch);
+      const due = getVocabEntries('due').map((e) => e.ch);
+      const all = getVocabEntries('all').map((e) => e.ch);
+      const list = due.length > 0 ? due : all;
       if (list.length === 0) {
-        showToast('生字本为空，可以先去「三年级同步」选一课听写');
+        showToast('生字本为空，可先去「同步字词」挑一课听写');
         return;
       }
-      startDictationSession(list, pending.length > 0 ? '待练习生字听写' : '全部生字听写');
+      startDictationSession(list, due.length > 0 ? '今日待复习听写' : '全部生字听写');
+    });
+    el.printVocabBtn.addEventListener('click', () => {
+      const filtered = getVocabEntries(state.vocabFilter).map((e) => e.ch);
+      const list = filtered.length > 0 ? filtered : getVocabEntries('all').map((e) => e.ch);
+      if (list.length === 0) {
+        showToast('生字本里还没有字可以生成字帖');
+        return;
+      }
+      printCopybook('我的生字本 · 田字格练字帖', list);
     });
 
-    // 听写过程事件
+    // 听写模式切换与交互
+    el.dictModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.dmode;
+        if (nextMode === dictation.mode) return;
+        dictation.mode = nextMode;
+        updateDictationModeUI();
+        clearAutoTimers();
+        stopSpeaking();
+        if (nextMode === 'auto') {
+          el.dictationActiveBody.classList.add('hidden');
+          el.dictationAutoBody.classList.remove('hidden');
+          runAutoDictationItem();
+        } else {
+          el.dictationAutoBody.classList.add('hidden');
+          el.dictationActiveBody.classList.remove('hidden');
+          renderCurrentManualItem();
+        }
+      });
+    });
+
+    el.dictSecBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        dictation.autoIntervalSec = Number(btn.dataset.dsec) || 10;
+        updateDictationModeUI();
+        showToast(`自动连播间隔已设为 ${dictation.autoIntervalSec} 秒`);
+      });
+    });
+
     el.exitDictationBtn.addEventListener('click', exitDictation);
     el.dictationSpeakBtn.addEventListener('click', () => speakText(dictation.currentPromptPhrase));
     el.dictationHintToggleBtn.addEventListener('click', () => {
       const isHidden = el.dictationHintText.classList.toggle('hidden');
       el.dictationHintToggleBtn.textContent = isHidden ? '显示拼音提示' : '隐藏提示';
     });
-
     el.dictationRevealBtn.addEventListener('click', () => {
       dictation.revealed = true;
       el.dictationAnswerWrap.classList.remove('hidden');
       el.dictationRevealRow.classList.add('hidden');
       el.dictationJudgeRow.classList.remove('hidden');
     });
-
     el.dictationStudyCharBtn.addEventListener('click', () => {
-      const ch = dictation.queue[dictation.index];
+      const item = dictation.queue[dictation.index];
+      const chars = extractHanzi(item);
       exitDictation();
       switchTab('lookup');
-      selectCharacter(ch, { fromQuick: true });
-    });
-
-    el.dictationRightBtn.addEventListener('click', () => {
-      const ch = dictation.queue[dictation.index];
-      dictation.right.push(ch);
-      setVocabStatus(ch, 'mastered');
-      dictation.index += 1;
-      renderCurrentDictationItem();
-    });
-
-    el.dictationWrongBtn.addEventListener('click', () => {
-      const ch = dictation.queue[dictation.index];
-      dictation.wrong.push(ch);
-      setVocabStatus(ch, 'pending');
-      dictation.index += 1;
-      renderCurrentDictationItem();
-    });
-
-    el.dictationRetryWrongBtn.addEventListener('click', () => {
-      if (dictation.wrong.length > 0) {
-        startDictationSession([...dictation.wrong], '错字重听');
+      if (chars.length > 0) {
+        state.multiChars = chars;
+        selectCharacter(chars[0], { keepStrip: true });
       }
     });
+    el.dictationRightBtn.addEventListener('click', () => {
+      const item = dictation.queue[dictation.index];
+      dictation.right.push(item);
+      extractHanzi(item).forEach((c) => advanceVocabReview(c));
+      dictation.index += 1;
+      renderCurrentManualItem();
+    });
+    el.dictationWrongBtn.addEventListener('click', () => {
+      const item = dictation.queue[dictation.index];
+      dictation.wrong.push(item);
+      extractHanzi(item).forEach((c) => addOrResetVocab(c));
+      dictation.index += 1;
+      renderCurrentManualItem();
+    });
 
+    // 自动连播按钮
+    el.autoPauseBtn.addEventListener('click', () => {
+      dictation.autoPaused = !dictation.autoPaused;
+      el.autoPauseBtn.textContent = dictation.autoPaused ? '▶ 继续连播' : '⏸ 暂停连播';
+      if (dictation.autoPaused) {
+        stopSpeaking();
+        el.autoStatusSub.textContent = '已暂停';
+      } else {
+        el.autoStatusSub.textContent = `继续播报第 ${dictation.index + 1} 题`;
+      }
+    });
+    el.autoReplayItemBtn.addEventListener('click', () => speakText(dictation.currentPromptPhrase));
+    el.autoNextItemBtn.addEventListener('click', () => {
+      dictation.index += 1;
+      runAutoDictationItem();
+    });
+    el.autoFinishEarlyBtn.addEventListener('click', openBatchCheckView);
+    el.confirmBatchCheckBtn.addEventListener('click', finalizeBatchCheck);
+
+    el.dictationPrintWrongBtn.addEventListener('click', () => {
+      const wrongChars = Array.from(new Set(extractHanzi(dictation.wrong.join(''))));
+      printCopybook('本次听写错字 · 田字格练字帖', wrongChars);
+    });
+    el.dictationRetryWrongBtn.addEventListener('click', () => {
+      if (dictation.wrong.length > 0) startDictationSession([...dictation.wrong], '错题重听');
+    });
     el.dictationFinishBtn.addEventListener('click', exitDictation);
 
-    // 更新弹窗事件
+    // 更新弹窗
     el.checkUpdateBtn.addEventListener('click', startManualUpdateCheck);
     el.closeUpdateBtn.addEventListener('click', () => {
-      if (updateState.isDownloading && window.AndroidUpdater) {
-        window.AndroidUpdater.cancelDownload();
-      }
+      if (updateState.isDownloading && window.AndroidUpdater) window.AndroidUpdater.cancelDownload();
       closeUpdateModal();
     });
     el.updateModal.addEventListener('click', (e) => {
-      if (e.target === el.updateModal && !updateState.isDownloading) {
-        closeUpdateModal();
-      }
+      if (e.target === el.updateModal && !updateState.isDownloading) closeUpdateModal();
     });
 
     // Android 返回键分层关闭
     window.__handleBackPress = () => {
       if (!el.updateModal.classList.contains('hidden')) {
         if (!updateState.isDownloading) closeUpdateModal();
+        return true;
+      }
+      if (!el.dictModal.classList.contains('hidden')) {
+        closeDictModal();
         return true;
       }
       if (!el.zoomModal.classList.contains('hidden')) {
@@ -1762,6 +2554,7 @@
   function init() {
     el.versionLabel.textContent = `v${getCurrentAppVersion()}`;
     loadStorage();
+    applyTheme(state.themeIdx, false);
     updateVocabBadge();
     bindEvents();
     const initialChar = state.history.length > 0 ? state.history[0] : '瓣';

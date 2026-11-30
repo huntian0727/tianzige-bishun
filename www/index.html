@@ -1,25 +1,31 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="paper">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#FBF8F1" />
-  <title>田字格笔顺 · 三年级语文助手</title>
+  <title>田字格笔顺 · 小学语文离线助手</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- 顶部品牌栏（全局常驻） -->
+    <!-- 顶部品牌与主题/更新栏 -->
     <header class="top-brand-bar">
       <div class="brand-title">
         <span class="brand-seal">田</span>
         <h1>田字格笔顺</h1>
       </div>
-      <button type="button" id="checkUpdateBtn" class="update-pill-btn" title="手动检查 GitHub 新版本">
-        <span id="versionLabel">v1.1.0</span>
-        <span class="pill-sep">·</span>
-        <span>检查更新</span>
-      </button>
+      <div class="brand-actions">
+        <button type="button" id="themeToggleBtn" class="theme-pill-btn" title="切换护眼配色（暖纸 / 护眼绿 / 夜间）">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">暖纸</span>
+        </button>
+        <button type="button" id="checkUpdateBtn" class="update-pill-btn" title="手动检查 GitHub 新版本">
+          <span id="versionLabel">v1.2.0</span>
+          <span class="pill-sep">·</span>
+          <span>检查更新</span>
+        </button>
+      </div>
     </header>
 
     <!-- ==================== 页面一：查字 & 笔顺描红 ==================== -->
@@ -37,6 +43,7 @@
             <button type="button" id="clearBtn" class="icon-clear-btn hidden" aria-label="清空输入">✕</button>
           </div>
           <button type="submit" id="searchBtn" class="search-submit-btn">查字</button>
+          <button type="button" id="openDictBtn" class="dict-entry-btn" title="按部首或拼音反查不认识的字">字典</button>
         </form>
 
         <!-- 多字切换条 -->
@@ -44,148 +51,178 @@
 
         <!-- 最近查过 / 常用示例 -->
         <div class="quick-bar">
-          <span id="quickLabel" class="quick-label">常用示例</span>
+          <span id="quickLabel" class="quick-label">三年级示例</span>
           <div id="quickChips" class="quick-chips"></div>
         </div>
       </div>
 
-      <main class="main-content">
-        <!-- 主卡片：超大田字格 + 演示/描红/默写 -->
-        <section class="card hero-card">
-          <div class="char-meta-bar">
-            <div class="char-info">
-              <span id="pinyinText" class="pinyin-text">chūn</span>
-              <button type="button" id="speakCharBtn" class="speak-btn" title="朗读这个字" aria-label="朗读汉字">🔊</button>
-              <button type="button" id="favToggleBtn" class="fav-btn" title="加入或移出生字本">☆ 收藏</button>
-            </div>
-            <div class="view-actions">
-              <button type="button" id="gridModeBtn" class="ghost-btn" title="切换田字格或米字格">田字格</button>
-              <button type="button" id="zoomBtn" class="ghost-btn" title="全屏放大查看">放大</button>
-            </div>
-          </div>
-
-          <!-- 考试常考属性条：部首 / 除部首几画 / 总笔画 / 结构 -->
-          <div id="examMetaBar" class="exam-meta-bar">
-            <span id="metaRadical" class="exam-pill hidden"></span>
-            <span id="metaRestStrokes" class="exam-pill hidden"></span>
-            <span id="strokeCountBadge" class="exam-pill">共 9 画</span>
-            <span id="metaStructure" class="exam-pill hidden"></span>
-          </div>
-
-          <!-- 三模式切换：笔顺演示 / 手指描红 / 默写挑战 -->
-          <div id="modeTabs" class="mode-tabs" role="tablist" aria-label="学习模式">
-            <button type="button" class="mode-tab active" data-mode="demo" role="tab" aria-selected="true">笔顺演示</button>
-            <button type="button" class="mode-tab" data-mode="trace" role="tab" aria-selected="false">手指描红</button>
-            <button type="button" class="mode-tab" data-mode="dictate" role="tab" aria-selected="false">默写挑战</button>
-          </div>
-
-          <!-- 超大田字格舞台 -->
-          <div class="stage-wrap">
-            <div id="mainGridBox" class="tianzige-stage mode-tian">
-              <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <rect x="1" y="1" width="98" height="98" fill="none" stroke="#DF6B5E" stroke-width="1.6" />
-                <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-                <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-                <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
-                <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
-              </svg>
-              <div id="hanziTarget" class="hanzi-target"></div>
-              <div id="fallbackChar" class="fallback-char hidden"></div>
-              <div id="stepIndicator" class="step-indicator hidden"></div>
-            </div>
-          </div>
-
-          <p id="fallbackNotice" class="fallback-notice hidden">
-            暂未收录该生僻字的笔顺数据，已为您放大田字格展示标准字形。
-          </p>
-
-          <!-- 演示模式控制区 -->
-          <div id="controlsPanel" class="controls-panel">
-            <div class="primary-controls">
-              <button type="button" id="prevStepBtn" class="ctrl-btn" title="上一笔">
-                <span class="ctrl-icon">⏮</span>
-                <span>上一笔</span>
-              </button>
-              <button type="button" id="playPauseBtn" class="ctrl-btn primary" title="播放或暂停笔顺动画">
-                <span id="playPauseIcon" class="ctrl-icon">▶</span>
-                <span id="playPauseLabel">播放笔顺</span>
-              </button>
-              <button type="button" id="nextStepBtn" class="ctrl-btn" title="下一笔">
-                <span class="ctrl-icon">⏭</span>
-                <span>下一笔</span>
-              </button>
-            </div>
-
-            <div class="secondary-controls">
-              <div class="speed-group" role="group" aria-label="播放速度">
-                <span class="ctrl-label">速度</span>
-                <button type="button" class="seg-btn" data-speed="0.55">慢</button>
-                <button type="button" class="seg-btn active" data-speed="1">中</button>
-                <button type="button" class="seg-btn" data-speed="1.7">快</button>
+      <!-- 平板/横屏自动切双栏，手机端单栏 -->
+      <main class="main-content lookup-grid">
+        <!-- 左栏（平板固定）：超大田字格 + 演示/描红/默写 -->
+        <div class="lookup-left-col">
+          <section class="card hero-card">
+            <div class="char-meta-bar">
+              <div class="char-info">
+                <span id="pinyinText" class="pinyin-text">bàn</span>
+                <button type="button" id="speakCharBtn" class="speak-btn" title="朗读这个字" aria-label="朗读汉字">🔊</button>
+                <button type="button" id="favToggleBtn" class="fav-btn" title="加入或移出生字本">☆ 收藏</button>
               </div>
-              <div class="toggle-group">
-                <button type="button" id="loopBtn" class="seg-btn" aria-pressed="false">循环</button>
-                <button type="button" id="replayBtn" class="seg-btn">重播</button>
+              <div class="view-actions">
+                <button type="button" id="gridModeBtn" class="ghost-btn" title="切换田字格或米字格">田字格</button>
+                <button type="button" id="zoomBtn" class="ghost-btn" title="全屏放大查看">放大</button>
               </div>
             </div>
-          </div>
 
-          <!-- 描红 / 默写练习控制区 -->
-          <div id="practicePanel" class="practice-panel hidden">
-            <div id="practicePrompt" class="practice-prompt">请用手指在田字格内按笔顺描红</div>
-            <div class="practice-actions">
-              <button type="button" id="practiceHintBtn" class="ctrl-btn">提示一笔</button>
-              <button type="button" id="practiceRestartBtn" class="ctrl-btn">重写一遍</button>
-              <button type="button" id="practiceSwitchBtn" class="ctrl-btn primary">去挑战默写</button>
+            <!-- 考试必考属性条：部首 / 除部首几画 / 总笔画 / 结构 -->
+            <div id="examMetaBar" class="exam-meta-bar">
+              <span id="metaRadical" class="exam-pill hidden"></span>
+              <span id="metaRestStrokes" class="exam-pill hidden"></span>
+              <span id="strokeCountBadge" class="exam-pill">共 19 画</span>
+              <span id="metaStructure" class="exam-pill hidden"></span>
             </div>
-          </div>
-        </section>
 
-        <!-- 组词、多音字与形近字卡片 -->
-        <section id="wordsCard" class="card words-card hidden">
-          <div id="wordsSection" class="info-block hidden">
-            <div class="section-header compact">
-              <h2>常用组词</h2>
-              <span class="section-tip">点词语可朗读</span>
+            <!-- 三模式切换：笔顺演示 / 手指描红 / 默写挑战 -->
+            <div id="modeTabs" class="mode-tabs" role="tablist" aria-label="学习模式">
+              <button type="button" class="mode-tab active" data-mode="demo" role="tab" aria-selected="true">笔顺演示</button>
+              <button type="button" class="mode-tab" data-mode="trace" role="tab" aria-selected="false">手指描红</button>
+              <button type="button" class="mode-tab" data-mode="dictate" role="tab" aria-selected="false">默写挑战</button>
             </div>
-            <div id="wordsContainer" class="words-container"></div>
-          </div>
 
-          <div id="confusablesSection" class="info-block hidden">
-            <div class="section-header compact">
-              <h2>易混形近字</h2>
-              <span class="section-tip">点字立即对比</span>
+            <!-- 超大田字格舞台 -->
+            <div class="stage-wrap">
+              <div id="mainGridBox" class="tianzige-stage mode-tian">
+                <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                  <rect x="1" y="1" width="98" height="98" fill="none" stroke="var(--grid-border)" stroke-width="1.6" />
+                  <line x1="50" y1="1" x2="50" y2="99" stroke="var(--grid-dash)" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+                  <line x1="1" y1="50" x2="99" y2="50" stroke="var(--grid-dash)" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+                  <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="var(--grid-mi)" stroke-width="0.8" stroke-dasharray="3,2.6" />
+                  <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="var(--grid-mi)" stroke-width="0.8" stroke-dasharray="3,2.6" />
+                </svg>
+                <div id="hanziTarget" class="hanzi-target"></div>
+                <div id="fallbackChar" class="fallback-char hidden"></div>
+                <div id="stepIndicator" class="step-indicator hidden"></div>
+              </div>
             </div>
-            <div id="confusablesContainer" class="confusables-row"></div>
-          </div>
-        </section>
 
-        <!-- 逐笔拆解卡片 -->
-        <section id="breakdownCard" class="card breakdown-card">
-          <div class="section-header">
-            <h2 id="breakdownTitle">逐笔拆解</h2>
-            <span class="section-tip">
-              <span class="legend-dot"></span>红笔当前 · 绿点起笔
-            </span>
-          </div>
-          <div id="breakdownGrid" class="breakdown-grid"></div>
-        </section>
+            <p id="fallbackNotice" class="fallback-notice hidden">
+              暂未收录该生僻字的笔顺数据，已为您放大田字格展示标准字形。
+            </p>
+
+            <!-- 演示模式控制区 -->
+            <div id="controlsPanel" class="controls-panel">
+              <div class="primary-controls">
+                <button type="button" id="prevStepBtn" class="ctrl-btn" title="上一笔">
+                  <span class="ctrl-icon">⏮</span>
+                  <span>上一笔</span>
+                </button>
+                <button type="button" id="playPauseBtn" class="ctrl-btn primary" title="播放或暂停笔顺动画">
+                  <span id="playPauseIcon" class="ctrl-icon">▶</span>
+                  <span id="playPauseLabel">播放笔顺</span>
+                </button>
+                <button type="button" id="nextStepBtn" class="ctrl-btn" title="下一笔">
+                  <span class="ctrl-icon">⏭</span>
+                  <span>下一笔</span>
+                </button>
+              </div>
+
+              <div class="secondary-controls">
+                <div class="speed-group" role="group" aria-label="播放速度">
+                  <span class="ctrl-label">速度</span>
+                  <button type="button" class="seg-btn" data-speed="0.55">慢</button>
+                  <button type="button" class="seg-btn active" data-speed="1">中</button>
+                  <button type="button" class="seg-btn" data-speed="1.7">快</button>
+                </div>
+                <div class="toggle-group">
+                  <button type="button" id="loopBtn" class="seg-btn" aria-pressed="false">循环</button>
+                  <button type="button" id="replayBtn" class="seg-btn">重播</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 描红 / 默写练习控制区 -->
+            <div id="practicePanel" class="practice-panel hidden">
+              <div id="practicePrompt" class="practice-prompt">请用手指在田字格内按笔顺描红</div>
+              <div class="practice-actions">
+                <button type="button" id="practiceHintBtn" class="ctrl-btn">提示一笔</button>
+                <button type="button" id="practiceRestartBtn" class="ctrl-btn">重写一遍</button>
+                <button type="button" id="practiceSwitchBtn" class="ctrl-btn primary">去挑战默写</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 右栏（平板并排）：释义/组词/成语/形近字 + 逐笔拆解 -->
+        <div class="lookup-right-col">
+          <!-- 释义、组词、成语与形近字卡片 -->
+          <section id="wordsCard" class="card words-card hidden">
+            <div id="defSection" class="info-block hidden">
+              <div class="section-header compact">
+                <h2>简明释义</h2>
+              </div>
+              <p id="defText" class="def-text"></p>
+            </div>
+
+            <div id="wordsSection" class="info-block hidden">
+              <div class="section-header compact">
+                <h2>常用组词</h2>
+                <span class="section-tip">点词语可朗读</span>
+              </div>
+              <div id="wordsContainer" class="words-container"></div>
+            </div>
+
+            <div id="idiomsSection" class="info-block hidden">
+              <div class="section-header compact">
+                <h2>四字成语</h2>
+                <span class="section-tip">作文好词 · 点读</span>
+              </div>
+              <div id="idiomsContainer" class="word-row"></div>
+            </div>
+
+            <div id="confusablesSection" class="info-block hidden">
+              <div class="section-header compact">
+                <h2>易混形近字</h2>
+                <span class="section-tip">点字立即对比</span>
+              </div>
+              <div id="confusablesContainer" class="confusables-row"></div>
+            </div>
+          </section>
+
+          <!-- 逐笔拆解卡片 -->
+          <section id="breakdownCard" class="card breakdown-card">
+            <div class="section-header">
+              <h2 id="breakdownTitle">逐笔拆解</h2>
+              <div class="header-right-tools">
+                <span class="section-tip">
+                  <span class="legend-dot"></span>红笔当前 · 绿点起笔
+                </span>
+                <button type="button" id="printCurrentBtn" class="ghost-btn accent-outline mini-print-btn" title="生成A4田字格字帖打印或存PDF">🖨 字帖</button>
+              </div>
+            </div>
+            <div id="breakdownGrid" class="breakdown-grid"></div>
+          </section>
+        </div>
       </main>
     </section>
 
-    <!-- ==================== 页面二：三年级同步写字表 ==================== -->
-    <section id="tabGrade3" class="tab-page hidden">
+    <!-- ==================== 页面二：小学 3~6 年级同步字词 ==================== -->
+    <section id="tabSync" class="tab-page hidden">
       <div class="card sync-header-card">
-        <div class="term-switch-row">
-          <button type="button" class="term-btn active" data-term="g3a">三年级上册</button>
-          <button type="button" class="term-btn" data-term="g3b">三年级下册</button>
+        <div id="gradeSwitchRow" class="grade-switch-row">
+          <button type="button" class="grade-btn active" data-grade="g3">三年级</button>
+          <button type="button" class="grade-btn" data-grade="g4">四年级</button>
+          <button type="button" class="grade-btn" data-grade="g5">五年级</button>
+          <button type="button" class="grade-btn" data-grade="g6">六年级</button>
         </div>
-        <div id="grade3Stats" class="sync-stats">部编版小学语文同步写字表 · 点字查看笔顺</div>
+        <div id="termSwitchRow" class="term-switch-row">
+          <button type="button" class="term-btn active" data-term-idx="0">上册</button>
+          <button type="button" class="term-btn" data-term-idx="1">下册</button>
+        </div>
+        <div id="syncStats" class="sync-stats">部编版小学语文同步写字表与词语表</div>
       </div>
-      <div id="grade3UnitsList" class="units-list"></div>
+      <div id="syncUnitsList" class="units-list"></div>
     </section>
 
-    <!-- ==================== 页面三：生字本 & 家长听写 ==================== -->
+    <!-- ==================== 页面三：生字本、艾宾浩斯复习与听写 ==================== -->
     <section id="tabVocab" class="tab-page hidden">
       <!-- 生字本列表视图 -->
       <div id="vocabMainView">
@@ -193,9 +230,13 @@
           <div class="vocab-top-row">
             <div>
               <h2 class="vocab-title">我的生字本</h2>
-              <p id="vocabSummaryText" class="vocab-summary">待练习 0 字 · 已掌握 0 字</p>
+              <p id="vocabSummaryText" class="vocab-summary">今日待复习 0 字 · 巩固中 0 字 · 已牢记 0 字</p>
             </div>
-            <button type="button" id="startVocabDictationBtn" class="search-submit-btn">🔊 开始听写</button>
+          </div>
+
+          <div class="vocab-primary-actions">
+            <button type="button" id="startVocabDictationBtn" class="ctrl-btn primary">🔊 开始听写</button>
+            <button type="button" id="printVocabBtn" class="ctrl-btn">🖨 生成 A4 字帖</button>
           </div>
 
           <form id="batchAddForm" class="batch-add-form" autocomplete="off">
@@ -209,30 +250,46 @@
           </form>
 
           <div class="vocab-filter-row">
-            <button type="button" class="seg-btn active" data-vfilter="pending">待练习</button>
-            <button type="button" class="seg-btn" data-vfilter="mastered">已掌握</button>
+            <button type="button" class="seg-btn active" data-vfilter="due">今日待复习</button>
+            <button type="button" class="seg-btn" data-vfilter="learning">计划巩固中</button>
+            <button type="button" class="seg-btn" data-vfilter="mastered">已牢记</button>
             <button type="button" class="seg-btn" data-vfilter="all">全部</button>
           </div>
+          <p class="ebbinghaus-tip">复习节奏：答对后自动按 1 天 → 3 天 → 7 天提醒巩固，写错则重新回到今日待复习。</p>
         </div>
 
         <div id="vocabListCard" class="card vocab-list-card">
           <div id="vocabGrid" class="vocab-grid"></div>
           <div id="vocabEmptyState" class="empty-state hidden">
-            这里还没有生字。查字时点右上角「☆ 收藏」，或在上方粘贴词语即可加入生字本。
+            当前分类下没有生字。查字时点「☆ 收藏」，或在上方粘贴词语即可加入生字本。
           </div>
         </div>
       </div>
 
-      <!-- 听写会话视图 -->
+      <!-- 听写会话视图（支持单字/整词 + 手动逐题/自动连播） -->
       <div id="dictationView" class="hidden">
         <div class="card dictation-card">
           <div class="dictation-top">
             <span id="dictationSourceTitle" class="dictation-badge">生字本听写</span>
-            <span id="dictationProgressLabel" class="dictation-progress">第 1 / 5 个</span>
+            <span id="dictationProgressLabel" class="dictation-progress">第 1 / 5 题</span>
             <button type="button" id="exitDictationBtn" class="ghost-btn">退出</button>
           </div>
 
-          <!-- 听写进行中面板 -->
+          <!-- 听写模式与间隔设置条 -->
+          <div id="dictationConfigBar" class="dictation-config-bar">
+            <div class="dict-mode-group">
+              <button type="button" class="seg-btn active" data-dmode="manual">手动逐题</button>
+              <button type="button" class="seg-btn" data-dmode="auto">自动连播</button>
+            </div>
+            <div id="autoIntervalGroup" class="dict-interval-group hidden">
+              <span class="ctrl-label">间隔</span>
+              <button type="button" class="seg-btn" data-dsec="6">6秒</button>
+              <button type="button" class="seg-btn active" data-dsec="10">10秒</button>
+              <button type="button" class="seg-btn" data-dsec="15">15秒</button>
+            </div>
+          </div>
+
+          <!-- 手动逐题面板 -->
           <div id="dictationActiveBody" class="dictation-body">
             <p class="dictation-guide">请听语音，先在纸上写出来，再点「看答案」核对</p>
 
@@ -249,14 +306,7 @@
             <!-- 答案揭示区 -->
             <div id="dictationAnswerWrap" class="dictation-answer-wrap hidden">
               <div class="dictation-answer-box">
-                <div class="tianzige-stage dictation-stage mode-tian">
-                  <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                    <rect x="1" y="1" width="98" height="98" fill="none" stroke="#DF6B5E" stroke-width="1.6" />
-                    <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-                    <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-                  </svg>
-                  <div id="dictationAnswerChar" class="dictation-answer-char"></div>
-                </div>
+                <div id="dictationAnswerCharsRow" class="dictation-answer-chars-row"></div>
                 <div class="dictation-answer-meta">
                   <div id="dictationAnswerPinyin" class="dictation-answer-py"></div>
                   <div id="dictationAnswerWords" class="dictation-answer-words"></div>
@@ -275,16 +325,40 @@
             </div>
           </div>
 
+          <!-- 自动连播面板 -->
+          <div id="dictationAutoBody" class="dictation-body hidden">
+            <p class="dictation-guide">手机放在桌上，系统自动连续报读（每题读 2 遍），全部写完后一屏核对答案</p>
+            <div class="auto-status-circle">
+              <div id="autoCountdownNum" class="auto-countdown-num">10s</div>
+              <div id="autoStatusSub" class="auto-status-sub">准备开始...</div>
+            </div>
+            <div class="auto-controls-row">
+              <button type="button" id="autoPauseBtn" class="ctrl-btn primary">⏸ 暂停连播</button>
+              <button type="button" id="autoReplayItemBtn" class="ctrl-btn">🔊 重读本题</button>
+              <button type="button" id="autoNextItemBtn" class="ctrl-btn">⏭ 下一题</button>
+            </div>
+            <button type="button" id="autoFinishEarlyBtn" class="ghost-btn accent-outline">结束播报，现在核对全部答案</button>
+          </div>
+
+          <!-- 自动连播全屏核对单 -->
+          <div id="dictationBatchCheckBody" class="dictation-batch-check hidden">
+            <h3>全部报完啦！对照纸面核对答案</h3>
+            <p class="batch-check-tip">默认全部写对，<strong>点击写错的字词</strong>标记为红色错题：</p>
+            <div id="batchCheckGrid" class="batch-check-grid"></div>
+            <button type="button" id="confirmBatchCheckBtn" class="ctrl-btn primary full-width">确认核对结果并收录错字</button>
+          </div>
+
           <!-- 听写结束总结面板 -->
           <div id="dictationSummaryBody" class="dictation-summary hidden">
             <h3 id="dictationSummaryTitle">听写完成！</h3>
             <p id="dictationSummaryScore" class="dictation-summary-score"></p>
             <div id="dictationWrongListWrap" class="hidden">
-              <div class="wrong-list-label">本次错字（已自动收入待练习，点击可看笔顺）：</div>
+              <div class="wrong-list-label">本次错字（已自动加入今日待复习，点击看笔顺）：</div>
               <div id="dictationWrongChars" class="lesson-chars-grid"></div>
             </div>
             <div class="dictation-summary-actions">
-              <button type="button" id="dictationRetryWrongBtn" class="ctrl-btn danger-btn hidden">重听错字</button>
+              <button type="button" id="dictationPrintWrongBtn" class="ctrl-btn hidden">🖨 打印错字帖</button>
+              <button type="button" id="dictationRetryWrongBtn" class="ctrl-btn danger-btn hidden">重听错题</button>
               <button type="button" id="dictationFinishBtn" class="ctrl-btn primary">返回生字本</button>
             </div>
           </div>
@@ -299,9 +373,9 @@
       <span class="nav-icon">🔍</span>
       <span class="nav-label">查字</span>
     </button>
-    <button type="button" class="nav-item" data-tab="grade3">
+    <button type="button" class="nav-item" data-tab="sync">
       <span class="nav-icon">📚</span>
-      <span class="nav-label">三年级同步</span>
+      <span class="nav-label">同步字词</span>
     </button>
     <button type="button" class="nav-item" data-tab="vocab">
       <span class="nav-icon">⭐</span>
@@ -309,6 +383,42 @@
       <span id="navVocabBadge" class="nav-badge hidden">0</span>
     </button>
   </nav>
+
+  <!-- 离线字典反查弹窗（部首查字 / 拼音查字） -->
+  <div id="dictModal" class="full-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="离线部首与拼音查字">
+    <div class="full-sheet">
+      <div class="sheet-header">
+        <h3>离线查字字典</h3>
+        <button type="button" id="closeDictBtn" class="dialog-close-btn" aria-label="关闭">✕</button>
+      </div>
+      <div class="sheet-tabs">
+        <button type="button" class="sheet-tab active" data-dictmode="radical">按部首查字</button>
+        <button type="button" class="sheet-tab" data-dictmode="pinyin">按拼音查字</button>
+      </div>
+
+      <!-- 按部首查 -->
+      <div id="dictRadicalPane" class="sheet-body">
+        <div class="dict-step-label">第 1 步：选部首笔画数 → 点部首</div>
+        <div id="radCountRow" class="pill-scroll-row"></div>
+        <div id="radListGrid" class="rad-grid"></div>
+        <div id="radResultArea" class="dict-result-area hidden">
+          <div class="dict-step-label" id="radResultHeader">第 2 步：按除部首画数筛选</div>
+          <div id="radRestRow" class="pill-scroll-row"></div>
+          <div id="radCharsGrid" class="dict-chars-grid"></div>
+        </div>
+      </div>
+
+      <!-- 按拼音查 -->
+      <div id="dictPinyinPane" class="sheet-body hidden">
+        <div class="py-search-row">
+          <input id="pyFilterInput" type="text" placeholder="输入拼音（如 bian、chao、die）" autocomplete="off" />
+        </div>
+        <div id="pyLetterRow" class="pill-scroll-row"></div>
+        <div id="pySyllablesRow" class="pill-scroll-row"></div>
+        <div id="pyResultsArea" class="py-results-area"></div>
+      </div>
+    </div>
+  </div>
 
   <!-- 全屏放大浮层 -->
   <div id="zoomModal" class="zoom-modal hidden" role="dialog" aria-modal="true" aria-label="全屏田字格放大视图">
@@ -325,11 +435,11 @@
     <div class="zoom-stage-area">
       <div id="zoomGridBox" class="tianzige-stage zoom-stage mode-tian">
         <svg class="grid-bg-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <rect x="1" y="1" width="98" height="98" fill="none" stroke="#DF6B5E" stroke-width="1.6" />
-          <line x1="50" y1="1" x2="50" y2="99" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-          <line x1="1" y1="50" x2="99" y2="50" stroke="#EAB3AA" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
-          <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
-          <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="#F0C7BF" stroke-width="0.8" stroke-dasharray="3,2.6" />
+          <rect x="1" y="1" width="98" height="98" fill="none" stroke="var(--grid-border)" stroke-width="1.6" />
+          <line x1="50" y1="1" x2="50" y2="99" stroke="var(--grid-dash)" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+          <line x1="1" y1="50" x2="99" y2="50" stroke="var(--grid-dash)" stroke-width="0.9" stroke-dasharray="3.2,2.4" />
+          <line class="mi-line" x1="1" y1="1" x2="99" y2="99" stroke="var(--grid-mi)" stroke-width="0.8" stroke-dasharray="3,2.6" />
+          <line class="mi-line" x1="99" y1="1" x2="1" y2="99" stroke="var(--grid-mi)" stroke-width="0.8" stroke-dasharray="3,2.6" />
         </svg>
         <div id="zoomHanziTarget" class="hanzi-target"></div>
         <div id="zoomFallbackChar" class="fallback-char hidden"></div>

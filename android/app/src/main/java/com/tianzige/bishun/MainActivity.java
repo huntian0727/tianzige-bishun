@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -35,9 +36,11 @@ public class MainActivity extends Activity {
 
     private static final String VIRTUAL_HOST = "hanzi.local";
     private static final String START_URL = "https://" + VIRTUAL_HOST + "/index.html";
+    private FrameLayout rootLayout;
     private WebView webView;
     private AppUpdater appUpdater;
     private TtsBridge ttsBridge;
+    private PrintBridge printBridge;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -45,9 +48,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         try {
-            FrameLayout root = new FrameLayout(this);
-            root.setBackgroundColor(Color.parseColor("#FBF8F1"));
-            root.setFitsSystemWindows(true);
+            rootLayout = new FrameLayout(this);
+            rootLayout.setBackgroundColor(Color.parseColor("#FBF8F1"));
+            rootLayout.setFitsSystemWindows(true);
 
             webView = new WebView(this);
             webView.setBackgroundColor(Color.parseColor("#FBF8F1"));
@@ -69,6 +72,11 @@ public class MainActivity extends Activity {
 
             ttsBridge = new TtsBridge(this);
             webView.addJavascriptInterface(ttsBridge, "AndroidTts");
+
+            printBridge = new PrintBridge(this);
+            webView.addJavascriptInterface(printBridge, "AndroidPrint");
+
+            webView.addJavascriptInterface(new ThemeBridge(), "AndroidTheme");
 
             final AssetManager assets = getAssets();
             webView.setWebViewClient(new WebViewClient() {
@@ -105,14 +113,14 @@ public class MainActivity extends Activity {
                 }
             });
 
-            root.addView(webView, new FrameLayout.LayoutParams(
+            rootLayout.addView(webView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
             ));
 
             // 必须先 setContentView 初始化窗口层级，再配置状态栏外观
-            setContentView(root);
-            configureStatusBarSafe();
+            setContentView(rootLayout);
+            applySystemBarsSafe("#FBF8F1", true);
 
             webView.loadUrl(START_URL);
         } catch (Throwable t) {
@@ -120,21 +128,31 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void configureStatusBarSafe() {
+    private class ThemeBridge {
+        @JavascriptInterface
+        public void setSystemBars(String bgHex, boolean isLightBackground) {
+            runOnUiThread(() -> applySystemBarsSafe(bgHex, isLightBackground));
+        }
+    }
+
+    private void applySystemBarsSafe(String bgHex, boolean isLightBackground) {
         try {
+            int color = Color.parseColor(bgHex);
+            if (rootLayout != null) rootLayout.setBackgroundColor(color);
+            if (webView != null) webView.setBackgroundColor(color);
+
             Window window = getWindow();
             if (window == null) return;
-            int paperColor = Color.parseColor("#FBF8F1");
-            window.setStatusBarColor(paperColor);
-            window.setNavigationBarColor(paperColor);
+            window.setStatusBarColor(color);
+            window.setNavigationBarColor(color);
 
             View decor = window.getDecorView();
             if (decor != null) {
                 WindowInsetsControllerCompat controller =
                         WindowCompat.getInsetsController(window, decor);
                 if (controller != null) {
-                    controller.setAppearanceLightStatusBars(true);
-                    controller.setAppearanceLightNavigationBars(true);
+                    controller.setAppearanceLightStatusBars(isLightBackground);
+                    controller.setAppearanceLightNavigationBars(isLightBackground);
                 }
             }
         } catch (Throwable ignored) {
@@ -201,6 +219,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (printBridge != null) {
+            printBridge.destroy();
+            printBridge = null;
+        }
         if (ttsBridge != null) {
             ttsBridge.destroy();
             ttsBridge = null;
